@@ -53,7 +53,7 @@ def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, r
             return stop_event.is_set() or controls["muted"]
 
     def ready_to_play(request):
-        if not wait_for_idle(cancelled, since=request.queued_at):
+        if request.wait_idle and not wait_for_idle(cancelled, since=request.queued_at):
             return False
         mic.mute_playback()
         return True
@@ -243,9 +243,11 @@ def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, r
                         *note_tokens,
                     ]
                     timbre_req = body.get("timbre")
+                    wait_idle = False
                 else:
                     argv = body.get("argv") if isinstance(body, dict) else body
                     timbre_req = None
+                    wait_idle = True
                 if not isinstance(argv, list) or not all(isinstance(x, str) for x in argv):
                     self._send_json(400, {"error": "expected list of strings"})
                     return
@@ -254,6 +256,7 @@ def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, r
                 except (Exception, SystemExit) as e:
                     self._send_json(400, {"error": repr(e)})
                     return
+                request.wait_idle = wait_idle
                 request.timbre_override = timbre_req if timbre_req in audio.TIMBRES else None
                 with state_lock:
                     activity["ts"] = time.monotonic()

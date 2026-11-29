@@ -434,7 +434,7 @@ class DaemonHttpTest(unittest.TestCase):
 
         with self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event):
             for notes in ("0,0.8,50", "0,0.8,50 4,0.8,50"):
-                st, _ = self._http("POST", port, "/api/play", {"notes": notes, "use_mic": False})
+                st, _ = self._http("POST", port, "/api/play", {"argv": ["--", *notes.split()]})
                 self.assertEqual(st, 200)
             self.assertTrue(waiting.wait(2.0))
             self.assertEqual(played, [])
@@ -445,6 +445,13 @@ class DaemonHttpTest(unittest.TestCase):
                 played_event.clear()
             self.assertEqual(len(played), 2)
             self.assertLess(len(played[0]), len(played[1]))
+
+    def test_dashboard_play_skips_typing_gate(self):
+        typing_wait = mock.Mock(return_value=False)
+        with self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event):
+            self._http("POST", port, "/api/play", {"melody": "done", "use_mic": False})
+            self.assertTrue(played_event.wait(2.0))
+            typing_wait.assert_not_called()
 
     def test_pending_sound_uses_volume_changes_including_auto(self):
         for override, expected in ((0.0, 0.0), (0.65, 0.65), (None, 0.8)):
@@ -464,7 +471,7 @@ class DaemonHttpTest(unittest.TestCase):
                         self.running_daemon(typing_wait=typing_wait) as (port, token, played, played_event):
                     auth = {"X-Conso-Token": token}
                     self._http("POST", port, "/api/controls", {"gain_override": 0.9}, auth)
-                    self._http("POST", port, "/api/play", {"melody": "done", "use_mic": True})
+                    self._http("POST", port, "/api/play", {"argv": ["--mic", "--", *beep.MELODIES["done"]]})
                     self.assertTrue(waiting.wait(2.0))
                     auto_gain.assert_not_called()
                     st, _ = self._http("POST", port, "/api/controls", {"gain_override": override}, auth)
@@ -489,7 +496,7 @@ class DaemonHttpTest(unittest.TestCase):
 
         with mock.patch.object(daemon, "DAEMON_IDLE_S", 0.5), \
                 self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event):
-            self._http("POST", port, "/api/play", {"melody": "done", "use_mic": False})
+            self._http("POST", port, "/api/play", {"argv": ["--", *beep.MELODIES["done"]]})
             self.assertTrue(waiting.wait(2.0))
             time.sleep(0.7)
             self.assertTrue(self.daemon_thread.is_alive())
@@ -519,7 +526,7 @@ class DaemonHttpTest(unittest.TestCase):
 
                 with mock.patch.object(audio.MicRing, "unmute_playback", side_effect=finished.set), \
                         self.running_daemon(typing_wait=typing_wait) as (port, token, played, _ev):
-                    self._http("POST", port, "/api/play", {"melody": "done", "use_mic": False})
+                    self._http("POST", port, "/api/play", {"argv": ["--", *beep.MELODIES["done"]]})
                     self.assertTrue(waiting.wait(2.0))
                     if mute:
                         self._http("POST", port, "/api/controls", {"muted": True}, {"X-Conso-Token": token})
