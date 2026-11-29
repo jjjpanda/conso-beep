@@ -350,6 +350,8 @@ class DaemonHttpTest(unittest.TestCase):
             data = json.loads(body)
             self.assertIn("mic", data)
             self.assertIn("controls", data)
+            self.assertEqual(data["queue"], 0)
+            self.assertIn("idle", data["input"])
             self.assertEqual(data["melodies"], list(beep.MELODIES.keys()))
 
             self.assertTrue(
@@ -507,6 +509,7 @@ class DaemonHttpTest(unittest.TestCase):
             self.assertIsNotNone(ages[0])
             _, body = self._http("GET", port, "/api/status")
             self.assertEqual(json.loads(body)["controls"]["idle_remaining_s"], 0.5)
+            self.assertEqual(json.loads(body)["queue"], 1)
             quiet.set()
             self.assertTrue(played_event.wait(2.0))
             self.assertTrue(self.daemon_thread.is_alive())

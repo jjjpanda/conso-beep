@@ -13,7 +13,7 @@ import time
 import sounddevice as sd
 
 import audio
-from typing_idle import wait_for_idle
+from typing_idle import TYPING_IDLE_S, idle_seconds, wait_for_idle
 
 DAEMON_PORT = 47392
 DAEMON_IDLE_S = 600
@@ -179,11 +179,18 @@ def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, r
                     else:
                         idle_remaining = max(0, round(DAEMON_IDLE_S - (time.monotonic() - activity["ts"])))
                     ctrl["idle_remaining_s"] = idle_remaining
+                    pending = activity["pending"]
+                input_idle_s = idle_seconds()
                 self._send_json(
                     200,
                     {
                         "mic": mic_status,
                         "controls": ctrl,
+                        "queue": pending,
+                        "input": {
+                            "idle_s": input_idle_s,
+                            "idle": None if input_idle_s is None else input_idle_s > TYPING_IDLE_S,
+                        },
                         "melodies": list(melodies.keys()),
                         "melody_notes": {k: " ".join(v) for k, v in melodies.items()},
                     },

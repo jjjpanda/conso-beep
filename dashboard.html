@@ -154,6 +154,14 @@
             <span class="k">Idle Exit</span>
             <span id="idleReadout" class="v">-</span>
           </div>
+          <div class="row">
+            <span class="k">Queue</span>
+            <span id="queueReadout" class="v">-</span>
+          </div>
+          <div class="row">
+            <span class="k">User</span>
+            <span id="inputReadout" class="v">-</span>
+          </div>
         </div>
       </section>
     </div>
@@ -298,6 +306,13 @@
       }
     }
 
+    function renderActivity(queueLen, input) {
+      document.getElementById("queueReadout").textContent = queueLen;
+      document.getElementById("inputReadout").textContent = input.idle == null
+        ? "Unknown"
+        : (input.idle ? "Idle" : "Active") + " (" + input.idle_s.toFixed(1) + "s)";
+    }
+
     async function refresh() {
       const conn = document.getElementById("connBadge");
       const banner = document.getElementById("offlineBanner");
@@ -311,6 +326,7 @@
         renderMelodies(data.melodies, data.melody_notes);
         renderMic(data.mic);
         renderControls(data.controls);
+        renderActivity(data.queue, data.input);
       } catch (_err) {
         conn.textContent = "Disconnected";
         conn.className = "badge bad";
