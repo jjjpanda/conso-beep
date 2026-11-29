@@ -55,6 +55,9 @@ class BeepCliTest(unittest.TestCase):
         for name, raw in beep.MELODIES.items():
             notes = [beep.parse_note(m) for m in raw]
             self.assertGreater(len(notes), 0, name)
+            for timbre in audio.TIMBRES:
+                rendered = audio.render_phrase(440.0, notes, timbre=timbre)
+                self.assertLessEqual(len(rendered), audio.SAMPLE_RATE * 0.5, (name, timbre))
 
 
 class AudioDspTest(unittest.TestCase):
