@@ -68,6 +68,30 @@ def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, r
             return mic.recent_gain(seconds)
         return audio.DEFAULT_GAIN
 
+    def play_request(request):
+        try:
+            with state_lock:
+                if controls["muted"]:
+                    return
+            root_hz, gain, timbre = mic.resolve_for_args(
+                request,
+                timbre_override=getattr(request, "timbre_override", None),
+            )
+            placement = resolve_spatial_fn(request)
+            try:
+                audio.play_notes(root_hz, gain, request.notes, *placement, wait=True, timbre=timbre,
+                                 before_play=lambda: ready_to_play(request), get_gain=lambda: current_gain(request))
+            except sd.PortAudioError:
+                mic.close()
+                sd._terminate()
+                sd._initialize()
+                audio.play_notes(root_hz, gain, request.notes, *placement, wait=True, timbre=timbre,
+                                 before_play=lambda: ready_to_play(request), get_gain=lambda: current_gain(request))
+            finally:
+                mic.unmute_playback()
+        except Exception as e:
+            print(f"[beep] daemon playback error: {e!r}", file=sys.stderr)
+
     def worker_loop():
         while True:
             request = play_queue.get()
@@ -76,27 +100,7 @@ def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, r
             try:
                 if stop_event.is_set():
                     break
-                with state_lock:
-                    if controls["muted"]:
-                        continue
-                root_hz, gain, timbre = mic.resolve_for_args(
-                    request,
-                    timbre_override=getattr(request, "timbre_override", None),
-                )
-                placement = resolve_spatial_fn(request)
-                try:
-                    audio.play_notes(root_hz, gain, request.notes, *placement, wait=True, timbre=timbre,
-                                     before_play=lambda: ready_to_play(request), get_gain=lambda: current_gain(request))
-                except sd.PortAudioError:
-                    mic.close()
-                    sd._terminate()
-                    sd._initialize()
-                    audio.play_notes(root_hz, gain, request.notes, *placement, wait=True, timbre=timbre,
-                                     before_play=lambda: ready_to_play(request), get_gain=lambda: current_gain(request))
-                finally:
-                    mic.unmute_playback()
-            except Exception as e:
-                print(f"[beep] daemon playback error: {e!r}", file=sys.stderr)
+                play_request(request)
             finally:
                 with state_lock:
                     activity["pending"] -= 1
@@ -269,7 +273,10 @@ def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, r
                     activity["ts"] = time.monotonic()
                     muted = controls["muted"]
                 if request.notes and not muted:
-                    enqueue(request)
+                    if wait_idle:
+                        enqueue(request)
+                    else:
+                        threading.Thread(target=play_request, args=(request,), daemon=True).start()
                 self._send_json(200, {"ok": True, "muted": muted})
                 return
 

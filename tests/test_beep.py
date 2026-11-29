@@ -458,6 +458,27 @@ class DaemonHttpTest(unittest.TestCase):
             self.assertTrue(played_event.wait(2.0))
             typing_wait.assert_not_called()
 
+    def test_dashboard_play_bypasses_held_queue(self):
+        waiting = threading.Event()
+        quiet = threading.Event()
+
+        def typing_wait(stop, *, since=None):
+            waiting.set()
+            while not quiet.wait(0.01):
+                if stop():
+                    return False
+            return not stop()
+
+        with self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event):
+            self._http("POST", port, "/api/play", {"argv": ["--", *beep.MELODIES["done"]]})
+            self.assertTrue(waiting.wait(2.0))
+            self._http("POST", port, "/api/play", {"melody": "done", "use_mic": False})
+            self.assertTrue(played_event.wait(2.0))
+            self.assertEqual(len(played), 1)
+            _, body = self._http("GET", port, "/api/status")
+            self.assertEqual(json.loads(body)["queue"], 1)
+            quiet.set()
+
     def test_pending_sound_uses_volume_changes_including_auto(self):
         for override, expected in ((0.0, 0.0), (0.65, 0.65), (None, 0.8)):
             with self.subTest(override=override):
