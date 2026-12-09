@@ -24,8 +24,8 @@ X11 needs `libXss.so.1` for typing pauses and `libXinerama.so.1` for panning.
 - The beep pans toward the terminal's monitor on Windows, macOS, X11, Sway, and Hyprland.
 - Beeps from other desktops sound muffled.
 - Force Touch trackpads tap on each tick.
-- Playback waits for a pause in typing. Long waits need shorter pauses, and it plays anyway after 5 seconds.
-- A newer beep from the same terminal session drops any older one still waiting.
+- `--wait-idle` waits for a pause in typing. Long waits need shorter pauses, and it plays anyway after 5 seconds.
+- A newer beep from the same terminal session drops any older one still queued.
 - On macOS, give the editor Screen Recording (window titles) and Accessibility (tab order).
   Fully restart it after granting them.
 - With macOS native tabs, background tabs sound muffled and pan by tab position.

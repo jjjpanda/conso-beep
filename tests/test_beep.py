@@ -481,7 +481,7 @@ class DaemonHttpTest(unittest.TestCase):
 
         with self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event):
             for notes in ("0,0.8,50", "0,0.8,50 4,0.8,50"):
-                st, _ = self._http("POST", port, "/api/play", {"argv": ["--", *notes.split()]})
+                st, _ = self._http("POST", port, "/api/play", {"argv": ["--wait-idle", "--", *notes.split()]})
                 self.assertEqual(st, 200)
             self.assertTrue(waiting.wait(2.0))
             self.assertEqual(played, [])
@@ -509,7 +509,7 @@ class DaemonHttpTest(unittest.TestCase):
                 mock.patch.object(hostwin, "_alive", side_effect=lambda line, i, _p: line[i] in (5, 7)), \
                 self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event):
             for lineage, notes in requests:
-                self._http("POST", port, "/api/play", {"argv": [f"--lineage={lineage}", "--", *notes.split()]})
+                self._http("POST", port, "/api/play", {"argv": [f"--lineage={lineage}", "--wait-idle", "--", *notes.split()]})
                 if lineage != "13,7":
                     self.assertTrue(waiting.wait(2.0))
                     waiting.clear()
@@ -521,6 +521,13 @@ class DaemonHttpTest(unittest.TestCase):
             time.sleep(0.1)
             self.assertEqual(len(played), 2)
             self.assertLess(len(played[0]), len(played[1]))
+
+    def test_play_skips_typing_gate_without_flag(self):
+        typing_wait = mock.Mock(return_value=False)
+        with self.running_daemon(typing_wait=typing_wait) as (port, _token, _played, played_event):
+            self._http("POST", port, "/api/play", {"argv": ["--", "0,0.8,50"]})
+            self.assertTrue(played_event.wait(2.0))
+            typing_wait.assert_not_called()
 
     def test_listener_plays_the_sound_that_started_it(self):
         with self.running_daemon(notes=["0,0.8,50"]) as (_port, _token, _played, played_event):
@@ -545,7 +552,7 @@ class DaemonHttpTest(unittest.TestCase):
             return not stop()
 
         with self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event):
-            self._http("POST", port, "/api/play", {"argv": ["--", *beep.MELODIES["done"]]})
+            self._http("POST", port, "/api/play", {"argv": ["--wait-idle", "--", *beep.MELODIES["done"]]})
             self.assertTrue(waiting.wait(2.0))
             self._http("POST", port, "/api/play", {"melody": "done", "use_mic": False})
             self.assertTrue(played_event.wait(2.0))
@@ -572,7 +579,7 @@ class DaemonHttpTest(unittest.TestCase):
                         self.running_daemon(typing_wait=typing_wait) as (port, token, played, played_event):
                     auth = {"X-Conso-Token": token}
                     self._http("POST", port, "/api/controls", {"gain_override": 0.9}, auth)
-                    self._http("POST", port, "/api/play", {"argv": ["--mic", "--", *beep.MELODIES["done"]]})
+                    self._http("POST", port, "/api/play", {"argv": ["--mic", "--wait-idle", "--", *beep.MELODIES["done"]]})
                     self.assertTrue(waiting.wait(2.0))
                     auto_gain.assert_not_called()
                     st, _ = self._http("POST", port, "/api/controls", {"gain_override": override}, auth)
@@ -597,7 +604,7 @@ class DaemonHttpTest(unittest.TestCase):
 
         with mock.patch.object(daemon, "DAEMON_IDLE_S", 0.5), \
                 self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event):
-            self._http("POST", port, "/api/play", {"argv": ["--", *beep.MELODIES["done"]]})
+            self._http("POST", port, "/api/play", {"argv": ["--wait-idle", "--", *beep.MELODIES["done"]]})
             self.assertTrue(waiting.wait(2.0))
             time.sleep(0.7)
             self.assertTrue(self.daemon_thread.is_alive())
@@ -628,7 +635,7 @@ class DaemonHttpTest(unittest.TestCase):
 
                 with mock.patch.object(audio.MicRing, "unmute_playback", side_effect=finished.set), \
                         self.running_daemon(typing_wait=typing_wait) as (port, token, played, _ev):
-                    self._http("POST", port, "/api/play", {"argv": ["--", *beep.MELODIES["done"]]})
+                    self._http("POST", port, "/api/play", {"argv": ["--wait-idle", "--", *beep.MELODIES["done"]]})
                     self.assertTrue(waiting.wait(2.0))
                     if mute:
                         self._http("POST", port, "/api/controls", {"muted": True}, {"X-Conso-Token": token})
@@ -640,21 +647,24 @@ class DaemonHttpTest(unittest.TestCase):
                     self.assertEqual(played, [])
 
     def test_bind_failure_plays_in_process(self):
-        parser = beep.build_arg_parser()
-        args = parser.parse_args(["--listen", "--root", "440", "--", "0,0.8,50"])
-        holder = daemon._DaemonHTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
-        try:
-            with mock.patch.object(audio, "play_notes") as play, \
-                    mock.patch.object(daemon, "wait_for_idle", return_value=True) as wait:
-                rc = daemon.serve(args, parser.parse_args, lambda req: (0.25, 0.0, 0), beep.MELODIES, port=holder.server_port)
-                self.assertTrue(play.call_args.kwargs["before_play"]())
-        finally:
-            holder.server_close()
-        self.assertEqual(rc, 0)
-        play.assert_called_once()
-        self.assertEqual(play.call_args.args[2], args.notes)
-        self.assertEqual(play.call_args.args[3:6], (0.25, 0.0, 0))
-        wait.assert_called_once_with()
+        for flags, waits in (([], 0), (["--wait-idle"], 1)):
+            with self.subTest(flags=flags):
+                parser = beep.build_arg_parser()
+                args = parser.parse_args(["--listen", "--root", "440", *flags, "--", "0,0.8,50"])
+                holder = daemon._DaemonHTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
+                try:
+                    with mock.patch.object(audio, "play_notes") as play, \
+                            mock.patch.object(daemon, "wait_for_idle", return_value=True) as wait:
+                        rc = daemon.serve(args, parser.parse_args, lambda req: (0.25, 0.0, 0), beep.MELODIES,
+                                          port=holder.server_port)
+                        self.assertTrue(play.call_args.kwargs["before_play"]())
+                finally:
+                    holder.server_close()
+                self.assertEqual(rc, 0)
+                play.assert_called_once()
+                self.assertEqual(play.call_args.args[2], args.notes)
+                self.assertEqual(play.call_args.args[3:6], (0.25, 0.0, 0))
+                self.assertEqual(wait.call_count, waits)
 
     def test_security(self):
         with self.running_daemon() as (port, token, _played, _played_event):
@@ -682,16 +692,18 @@ class DaemonHttpTest(unittest.TestCase):
 
 
 class DispatchPlayTest(unittest.TestCase):
-    def test_sync_uses_typing_gate(self):
-        args = beep.build_arg_parser().parse_args(["--sync", "--root", "440", "--", "0,0.8,50"])
-        with mock.patch("typing_idle.wait_for_idle", return_value=True) as wait, \
-                mock.patch.object(audio, "resolve_mic", return_value=(440, 0.25, "sine")), \
-                mock.patch.object(audio, "play_notes") as play, \
-                mock.patch("haptics.tap") as tap:
-            beep.dispatch_play(args, (0, 0, 2), args.notes)
-            self.assertTrue(play.call_args.kwargs["before_play"]())
-        wait.assert_called_once_with()
-        tap.assert_called_once_with(2)
+    def test_sync_waits_for_typing_only_with_flag(self):
+        for flags, waits in (([], 0), (["--wait-idle"], 1)):
+            with self.subTest(flags=flags):
+                args = beep.build_arg_parser().parse_args(["--sync", "--root", "440", *flags, "--", "0,0.8,50"])
+                with mock.patch("typing_idle.wait_for_idle", return_value=True) as wait, \
+                        mock.patch.object(audio, "resolve_mic", return_value=(440, 0.25, "sine")), \
+                        mock.patch.object(audio, "play_notes") as play, \
+                        mock.patch("haptics.tap") as tap:
+                    beep.dispatch_play(args, (0, 0, 2), args.notes)
+                    self.assertTrue(play.call_args.kwargs["before_play"]())
+                self.assertEqual(wait.call_count, waits)
+                tap.assert_called_once_with(2)
 
     def test_fallback_spawns_listener_when_daemon_unavailable(self):
         args = beep.build_arg_parser().parse_args(["--root", "440", "--", "0,0.8,50"])

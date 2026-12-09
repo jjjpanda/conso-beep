@@ -139,6 +139,8 @@ def build_arg_parser():
                         help="volume from 0.0 to 1.0; overrides the default and mic-derived volume")
     parser.add_argument("--verbose", action="store_true",
                         help="log resolved spatial settings to stderr")
+    parser.add_argument("--wait-idle", action="store_true",
+                        help="wait for a pause in typing before playing")
     parser.add_argument("--sync", action="store_true",
                         help="play audio synchronously in-process (with stderr logs) instead of via daemon")
     parser.add_argument("--melody", choices=MELODIES, default=None,
@@ -238,6 +240,8 @@ def play_argv(args, placement, notes):
     pan, muffle, ticks = placement
     extra = [f"--{flag}={value}" for flag, value in (("volume", args.volume), ("tone", args.tone),
                                                       ("default-root", args.default_root)) if value is not None]
+    if args.wait_idle:
+        extra.append("--wait-idle")
     return [*build_root_flags(args), *extra, f"--pan={pan:.4f}", f"--muffle={muffle:.4f}", f"--ticks={ticks}",
             f"--lineage={','.join(map(str, lineage()))}",
             "--", *(f"{s:g},{v:g},{ms:g}" for s, v, ms in notes)]
@@ -266,7 +270,7 @@ def dispatch_play(args, placement, notes, port=DAEMON_PORT):
 
         root_hz, gain, timbre = audio.resolve_mic(args)
         audio.play_notes(root_hz, gain, notes, *placement, timbre=timbre,
-                         before_play=haptics.with_taps(wait_for_idle, placement[2]))
+                         before_play=haptics.with_taps(wait_for_idle if args.wait_idle else (lambda: True), placement[2]))
         return
     argv = play_argv(args, placement, notes)
     if not send_to_daemon(argv, port=port):

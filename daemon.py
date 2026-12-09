@@ -206,24 +206,23 @@ class _Daemon:
             if isinstance(argv, str):
                 return 400, {"error": argv}
             timbre_req = body.get("timbre")
-            wait_idle = False
+            queued = False
         else:
             argv = body.get("argv") if isinstance(body, dict) else body
             timbre_req = None
-            wait_idle = True
+            queued = True
         if not isinstance(argv, list) or not all(isinstance(x, str) for x in argv):
             return 400, {"error": "expected list of strings"}
         try:
             request = self.parse_request(argv)
         except (Exception, SystemExit) as e:
             return 400, {"error": repr(e)}
-        request.wait_idle = wait_idle
         request.timbre_override = timbre_req if timbre_req in audio.TIMBRES else None
         with self.state_lock:
             self.activity["ts"] = time.monotonic()
             muted = self.controls["muted"]
         if request.notes and not muted:
-            if wait_idle:
+            if queued:
                 self.enqueue(request)
             else:
                 threading.Thread(target=self.play_request, args=(request,), daemon=True).start()
@@ -363,7 +362,7 @@ def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, r
             root_hz, gain, timbre = audio.resolve_mic(args)
             placement = resolve_spatial_fn(args)
             audio.play_notes(root_hz, gain, args.notes, *placement, timbre=timbre,
-                             before_play=haptics.with_taps(wait_for_idle, placement[2]))
+                             before_play=haptics.with_taps(wait_for_idle if args.wait_idle else (lambda: True), placement[2]))
         return 0
 
     server.state = state
@@ -379,7 +378,6 @@ def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, r
 
     try:
         if args.notes:
-            args.wait_idle = True
             state.enqueue(args)
         while not state.stop_event.is_set():
             server.handle_request()
