@@ -161,6 +161,11 @@ def resolve_spatial(args, cwd=None):
     ticks = ticks if args.ticks is None else args.ticks
     if args.verbose:
         print(f"[beep] spatial pan={pan:.2f} muffle={muffle:.2f} ticks={ticks} ({desc})", file=sys.stderr)
+        if sys.platform == "darwin":
+            import spatial_mac
+
+            for hint in spatial_mac.permission_hints():
+                print(f"[beep] {hint}", file=sys.stderr)
     return pan, muffle, ticks
 
 

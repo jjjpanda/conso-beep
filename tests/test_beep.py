@@ -35,6 +35,16 @@ class BeepCliTest(unittest.TestCase):
         self.assertAlmostEqual(beep.parse_root("Bb3"), 233.08188, places=4)
         self.assertEqual(beep.parse_root("500"), 500.0)
 
+    def test_permission_hints_only_when_verbose(self):
+        with mock.patch.object(sys, "platform", "darwin"), \
+                mock.patch("spatial.detect_spatial", return_value=(0.0, 0.0, 0, "x")), \
+                mock.patch("macos.missing_permissions", return_value=["Accessibility"]):
+            for verbose in (False, True):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    beep.resolve_spatial(beep.build_arg_parser().parse_args(["--verbose"] * verbose))
+                self.assertEqual("grant Accessibility" in err.getvalue(), verbose)
+
     def test_volume_flag(self):
         args = beep.build_arg_parser().parse_args(["--volume", "0.8", "--", "0,1,50"])
         self.assertIn("--volume=0.8", beep.play_argv(args, (0.0, 0.0, 0), args.notes))
@@ -790,7 +800,6 @@ class MacBackendTest(unittest.TestCase):
                 mock.patch("macos.managed_spaces", return_value=self.SPACES), \
                 mock.patch("macos.window_spaces", return_value=[4]) as spaces, \
                 mock.patch("macos.tab_groups", return_value=[]), \
-                mock.patch("macos.missing_permissions", return_value=[]), \
                 mock.patch.object(hostwin, "parent_map", return_value={}):
             self.assertEqual(spatial_mac.detect("/x"), (1.0, 0.70, 1, "desktop +1"))
         spaces.assert_called_once_with(8)
@@ -809,7 +818,6 @@ class MacBackendTest(unittest.TestCase):
                     mock.patch("macos.managed_spaces", return_value=self.SPACES), \
                     mock.patch("macos.window_spaces", side_effect=lambda wid: [front_space] if wid == 20 else []), \
                     mock.patch("macos.tab_groups", groups), \
-                    mock.patch("macos.missing_permissions", return_value=[]), \
                     mock.patch.object(hostwin, "parent_map", return_value={}), \
                     mock.patch.dict("os.environ", {"TERM_PROGRAM": "vscode"}):
                 return spatial_mac.detect(cwd)
@@ -820,6 +828,10 @@ class MacBackendTest(unittest.TestCase):
             self.assertAlmostEqual(p, pan, places=3)
             self.assertEqual((muffle, ticks, label), (0.70, 1, f"background tab, tab {i}/4 [{title}]"))
         self.assertEqual(detect("/w/fode", front_space=9), (1.0, 0.85, 2, "desktop +2 [fode]"))
+        self.assertEqual(detect("/w/discovery", front_space=55)[1:], (0.70, 1, "background tab, tab 4/4 [discovery]"))
+        tabs[0].pop("kCGWindowIsOnscreen")
+        self.assertEqual(detect("/w/fode")[1:], (0.70, 1, "background tab, tab 2/4 [fode]"))
+        tabs[0]["kCGWindowIsOnscreen"] = True
         groups.side_effect = OSError
         self.assertEqual(detect("/w/notes"), (-0.6, 0.0, 0, "monitor 1/2 [notes]"))
 

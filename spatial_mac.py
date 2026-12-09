@@ -1,6 +1,3 @@
-import functools
-import sys
-
 import hostwin
 import macos
 
@@ -10,7 +7,6 @@ BACKGROUND_MUFFLE = 0.70
 
 
 def detect(cwd):
-    _hint_permissions()
     windows = [w for w in macos.window_list() if _is_app_window(w)]
     wid = hostwin.find_host([(w["kCGWindowNumber"], w.get("kCGWindowOwnerPID", 0), w.get("kCGWindowOwnerName", ""),
                               w.get("kCGWindowName", "")) for w in windows], cwd)
@@ -28,7 +24,7 @@ def detect(cwd):
     target = hostwin.monitor_of(monitors, (b["X"], b["Y"], b["X"] + b["Width"], b["Y"] + b["Height"]))
     delta, on_current = space_delta(macos.managed_spaces(), spaces)
     pan, muffle, ticks, label = hostwin.place(monitors, target, delta, on_current)
-    if background and on_current:
+    if background and on_current is not False:
         muffle, ticks, label = BACKGROUND_MUFFLE, 1, "background tab"
     title = window.get("kCGWindowName", "")
     if on_current is not False and title:
@@ -47,14 +43,12 @@ def _tab_pan(pid, title, pan, label):
     return max(-1.0, min(1.0, pan + TAB_SPREAD * (2 * i / (n - 1) - 1))), f"{label}, tab {i + 1}/{n}"
 
 
-@functools.cache
-def _hint_permissions():
+def permission_hints():
     try:
         missing = macos.missing_permissions()
     except (OSError, AttributeError):
-        return
-    for name in missing:
-        print(f"[beep] grant {name} to your editor or terminal, then fully restart it", file=sys.stderr)
+        return []
+    return [f"grant {name} to your editor or terminal, then fully restart it" for name in missing]
 
 
 def _area(w):
