@@ -1,6 +1,8 @@
 import glob
 import os
+import pathlib
 import select
+import struct
 import sys
 import threading
 import time
@@ -41,25 +43,41 @@ def _windows_idle_seconds():
     return idle_seconds
 
 
+def _evdev_input_paths():
+    # Bluetooth devices need not have /dev/input/by-id or by-path links.
+    word_bits = struct.calcsize("P") * 8
+    for path in glob.glob("/dev/input/event*"):
+        caps = pathlib.Path("/sys/class/input") / os.path.basename(path) / "device/capabilities/key"
+        try:
+            # sysfs prints native unsigned-long words, most significant first.
+            words = caps.read_text().split()
+            keys = sum(int(word, 16) << (i * word_bits) for i, word in enumerate(reversed(words)))
+        except (OSError, ValueError):
+            continue
+        # KEY_A, BTN_LEFT, BTN_TOOL_PEN, BTN_TOOL_FINGER, BTN_TOUCH.
+        if any(keys & (1 << code) for code in (30, 0x110, 0x140, 0x145, 0x14A)):
+            yield path
+
+
 def _evdev_idle_seconds():
     fds = {}
+    last = [time.monotonic()]
 
     def rescan():
-        paths = {os.path.realpath(p) for kind in ("kbd", "mouse") for p in glob.glob(f"/dev/input/by-*/*-event-{kind}")}
+        paths = set(_evdev_input_paths())
         for path in paths - set(fds.values()):
             try:
                 fds[os.open(path, os.O_RDONLY | os.O_NONBLOCK)] = path
+                last[0] = time.monotonic()
             except OSError:
                 pass
 
     rescan()
-    if not fds:
-        return lambda: None
-    last = [time.monotonic()]
 
     def watch():
+        next_scan = time.monotonic() + RESCAN_S
         while True:
-            ready = select.select(list(fds), [], [], RESCAN_S)[0]
+            ready = select.select(list(fds), [], [], max(0.0, next_scan - time.monotonic()))[0]
             for fd in ready:
                 try:
                     os.read(fd, 4096)
@@ -68,11 +86,12 @@ def _evdev_idle_seconds():
                     os.close(fd)
             if ready:
                 last[0] = time.monotonic()
-            else:
+            if time.monotonic() >= next_scan:
                 rescan()
+                next_scan = time.monotonic() + RESCAN_S
 
     threading.Thread(target=watch, daemon=True).start()
-    return lambda: time.monotonic() - last[0]
+    return lambda: time.monotonic() - last[0] if fds else None
 
 
 def _linux_idle_seconds():
