@@ -5,6 +5,7 @@ import threading
 from hostwin import bind
 
 ANY_PROPERTY_TYPE = 0
+IS_VIEWABLE = 2
 MAX_PROPERTY_LONGS = 1 << 16
 
 _vp = ctypes.c_void_p
@@ -17,6 +18,15 @@ _idle_lock = threading.Lock()
 class _ScreenInfo(ctypes.Structure):
     _fields_ = [("screen", _int), ("x", ctypes.c_short), ("y", ctypes.c_short),
                 ("w", ctypes.c_short), ("h", ctypes.c_short)]
+
+
+class _WindowAttributes(ctypes.Structure):
+    _fields_ = [("x", _int), ("y", _int), ("width", _int), ("height", _int), ("border_width", _int),
+                ("depth", _int), ("visual", _vp), ("root", _ul), ("cls", _int), ("bit_gravity", _int),
+                ("win_gravity", _int), ("backing_store", _int), ("backing_planes", _ul), ("backing_pixel", _ul),
+                ("save_under", _int), ("colormap", _ul), ("map_installed", _int), ("map_state", _int),
+                ("all_event_masks", ctypes.c_long), ("your_event_mask", ctypes.c_long),
+                ("do_not_propagate_mask", ctypes.c_long), ("override_redirect", _int), ("screen", _vp)]
 
 
 class _SaverInfo(ctypes.Structure):
@@ -39,6 +49,7 @@ def xlib():
          p(_ul), p(_int), p(_ul), p(_ul), p(p(ctypes.c_ubyte)))
     bind(lib, "XFree", _int, _vp)
     bind(lib, "XGetGeometry", _int, _vp, _ul, p(_ul), p(_int), p(_int), p(_uint), p(_uint), p(_uint), p(_uint))
+    bind(lib, "XGetWindowAttributes", _int, _vp, _ul, p(_WindowAttributes))
     bind(lib, "XTranslateCoordinates", _int, _vp, _ul, _ul, _int, _int, p(_int), p(_int), p(_ul))
     return lib
 
@@ -89,6 +100,11 @@ class Display:
                               ctypes.byref(ignored_int), ctypes.byref(w), ctypes.byref(h),
                               ctypes.byref(ignored_uint), ctypes.byref(ignored_uint))
         return (x.value, y.value, x.value + w.value, y.value + h.value)
+
+    def viewable(self, win):
+        attrs = _WindowAttributes()
+        return bool(self.lib.XGetWindowAttributes(self.dpy, win, ctypes.byref(attrs))) and \
+            attrs.map_state == IS_VIEWABLE
 
     def monitors(self):
         try:

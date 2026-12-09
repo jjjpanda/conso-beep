@@ -765,6 +765,7 @@ class LinuxBackendTest(unittest.TestCase):
     def test_x11(self):
         class FakeDisplay:
             root = 1
+            mapped = False
             props = {(1, "_NET_CLIENT_LIST"): [7], (7, "_NET_WM_PID"): [30], (7, "_NET_WM_DESKTOP"): [0],
                      (1, "_NET_CURRENT_DESKTOP"): [1]}
 
@@ -783,6 +784,9 @@ class LinuxBackendTest(unittest.TestCase):
             def rect(self, _win):
                 return (100, 100, 900, 700)
 
+            def viewable(self, _win):
+                return self.mapped
+
             def monitors(self):
                 return SIDE_BY_SIDE
 
@@ -790,6 +794,9 @@ class LinuxBackendTest(unittest.TestCase):
                 mock.patch("x11.Display", FakeDisplay), \
                 mock.patch.object(hostwin, "parent_map", return_value={}):
             self.assertEqual(spatial_linux.detect("/work/foo"), (-1.0, 0.70, 1, "desktop -1"))
+            FakeDisplay.mapped = True
+            self.assertEqual(spatial_linux.detect("/work/foo")[:3], (-0.6, 0.0, 0))
+            FakeDisplay.mapped = False
             FakeDisplay.props[(7, "_NET_WM_DESKTOP")] = [2 ** 64 - 1]
             self.assertEqual(spatial_linux.detect("/work/foo")[:3], (-0.6, 0.0, 0))
 

@@ -48,8 +48,9 @@ def _x11(cwd):
             return (0.0, 0.0, 0, "no window")
         monitors = x.monitors()
         rect = x.rect(wid)
-        delta = desktop_delta(_first(x.cardinals(wid, "_NET_WM_DESKTOP")),
-                              _first(x.cardinals(x.root, "_NET_CURRENT_DESKTOP")))
+        desktop = _first(x.cardinals(wid, "_NET_WM_DESKTOP"))
+        delta = desktop_delta(desktop, _first(x.cardinals(x.root, "_NET_CURRENT_DESKTOP")),
+                              {desktop} if x.viewable(wid) else ())
     return hostwin.place(monitors, hostwin.monitor_of(monitors, rect), *delta)
 
 
