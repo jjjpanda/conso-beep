@@ -16,9 +16,13 @@ def detect(cwd):
     anchor, spaces = window, macos.window_spaces(wid)
     background = not window.get("kCGWindowIsOnscreen") and not spaces
     if background:
-        anchor = max((w for w in windows if w.get("kCGWindowIsOnscreen")
-                      and w.get("kCGWindowOwnerPID") == window.get("kCGWindowOwnerPID")), key=_area, default=window)
-        spaces = macos.window_spaces(anchor["kCGWindowNumber"]) if anchor is not window else []
+        siblings = sorted((w for w in windows if w is not window
+                           and w.get("kCGWindowOwnerPID") == window.get("kCGWindowOwnerPID")), key=_area, reverse=True)
+        for sibling in siblings:
+            sibling_spaces = macos.window_spaces(sibling["kCGWindowNumber"])
+            if sibling_spaces:
+                anchor, spaces = sibling, sibling_spaces
+                break
     b = anchor["kCGWindowBounds"]
     monitors = macos.displays()
     target = hostwin.monitor_of(monitors, (b["X"], b["Y"], b["X"] + b["Width"], b["Y"] + b["Height"]))

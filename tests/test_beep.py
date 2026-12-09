@@ -816,7 +816,7 @@ class MacBackendTest(unittest.TestCase):
             with mock.patch("macos.window_list", return_value=tabs), \
                     mock.patch("macos.displays", return_value=SIDE_BY_SIDE), \
                     mock.patch("macos.managed_spaces", return_value=self.SPACES), \
-                    mock.patch("macos.window_spaces", side_effect=lambda wid: [front_space] if wid == 20 else []), \
+                    mock.patch("macos.window_spaces", side_effect=lambda wid: [front_space] if wid == 20 and front_space else []), \
                     mock.patch("macos.tab_groups", groups), \
                     mock.patch.object(hostwin, "parent_map", return_value={}), \
                     mock.patch.dict("os.environ", {"TERM_PROGRAM": "vscode"}):
@@ -829,8 +829,10 @@ class MacBackendTest(unittest.TestCase):
             self.assertEqual((muffle, ticks, label), (0.70, 1, f"background tab, tab {i}/4 [{title}]"))
         self.assertEqual(detect("/w/fode", front_space=9), (1.0, 0.85, 2, "desktop +2 [fode]"))
         self.assertEqual(detect("/w/discovery", front_space=55)[1:], (0.70, 1, "background tab, tab 4/4 [discovery]"))
+        self.assertEqual(detect("/w/fode", front_space=None)[1:], (0.70, 1, "background tab, tab 2/4 [fode]"))
         tabs[0].pop("kCGWindowIsOnscreen")
-        self.assertEqual(detect("/w/fode")[1:], (0.70, 1, "background tab, tab 2/4 [fode]"))
+        self.assertEqual(detect("/w/notes", front_space=4), (1.0, 0.70, 1, "desktop +1 [notes]"))
+        self.assertEqual(detect("/w/fode", front_space=4), (1.0, 0.70, 1, "desktop +1 [fode]"))
         tabs[0]["kCGWindowIsOnscreen"] = True
         groups.side_effect = OSError
         self.assertEqual(detect("/w/notes"), (-0.6, 0.0, 0, "monitor 1/2 [notes]"))
