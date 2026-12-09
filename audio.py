@@ -245,11 +245,11 @@ def key_root_hz(pc):
     return 440.0 * 2 ** ((pc - 9) / 12)
 
 
-def best_key(buffer, sample_rate, quiet=False):
+def best_key(buffer, sample_rate, quiet=False, default=DEFAULT_ROOT_HZ):
     chroma = compute_chroma(buffer, sample_rate)
     if chroma.sum() == 0:
         if not quiet:
-            print("[beep] no signal detected; falling back to 440 Hz", file=sys.stderr)
+            print(f"[beep] no signal detected; falling back to {default:g} Hz", file=sys.stderr)
         return None
     candidates = key_signature_candidates(chroma)
     if not quiet:
@@ -258,7 +258,7 @@ def best_key(buffer, sample_rate, quiet=False):
 
 
 def detect_key(buffer, sample_rate, default=DEFAULT_ROOT_HZ):
-    key = best_key(buffer, sample_rate)
+    key = best_key(buffer, sample_rate, default=default)
     if key is None:
         return default, DEFAULT_TIMBRE, "silence"
     pc, _ = key
@@ -298,7 +298,7 @@ def detect_quiet_freq(buffer, sample_rate, band=(MAX_ROOT_HZ / 2, MAX_ROOT_HZ), 
 
 
 def classify_mic(buffer, sample_rate, default=DEFAULT_ROOT_HZ):
-    key = best_key(buffer, sample_rate)
+    key = best_key(buffer, sample_rate, default=default)
     if key is None:
         return default, DEFAULT_TIMBRE, "silence"
     pc, conf = key
