@@ -525,6 +525,35 @@ class DaemonHttpTest(unittest.TestCase):
             self.assertEqual(len(played), 2)
             self.assertLess(len(played[0]), len(played[1]))
 
+    def test_superseded_queued_mic_request_skips_mic_resolution(self):
+        waiting = threading.Event()
+        quiet = threading.Event()
+
+        def typing_wait(stop, *, since=None):
+            waiting.set()
+            while not quiet.wait(0.01):
+                if stop():
+                    return False
+            return not stop()
+
+        with mock.patch.object(hostwin, "parent_map", return_value={}), \
+                mock.patch.object(hostwin, "_alive", side_effect=lambda line, i, _p: line[i] in (5, 7)), \
+                mock.patch.object(audio.MicRing, "ensure_stream", return_value=False) as ensure_stream, \
+                self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event):
+            self._http("POST", port, "/api/play", {"argv": ["--lineage=11,5", "--wait-idle", "--", "0,0.8,50"]})
+            self.assertTrue(waiting.wait(2.0))
+            self._http("POST", port, "/api/play", {"argv": ["--lineage=12,7", "--mic", "--", "0,0.8,50", "4,0.8,50"]})
+            self._http("POST", port, "/api/play", {"argv": ["--lineage=13,7", "--", "0,0.8,50", "4,0.8,50", "7,0.8,50"]})
+            quiet.set()
+            deadline = time.monotonic() + 2.0
+            while len(played) < 2 and time.monotonic() < deadline:
+                played_event.wait(0.01)
+                played_event.clear()
+            time.sleep(0.1)
+            self.assertEqual(len(played), 2)
+            self.assertLess(len(played[0]), len(played[1]))
+            ensure_stream.assert_not_called()
+
     def test_play_skips_typing_gate_without_flag(self):
         typing_wait = mock.Mock(return_value=False)
         with self.running_daemon(typing_wait=typing_wait) as (port, _token, _played, played_event):
@@ -707,6 +736,21 @@ class DispatchPlayTest(unittest.TestCase):
                     self.assertTrue(play.call_args.kwargs["before_play"]())
                 self.assertEqual(wait.call_count, waits)
                 tap.assert_called_once_with(2)
+
+    def test_play_argv_wait_idle_and_lineage_parent_pid(self):
+        parser = beep.build_arg_parser()
+        with mock.patch.object(beep.os, "getppid", return_value=77), \
+                mock.patch.object(hostwin, "lineage", return_value=[77, 10]) as host_lineage:
+            self.assertEqual(beep.lineage(), [77, 10])
+        host_lineage.assert_called_once_with(77)
+
+        for flag, expected in (([], False), (["--wait-idle"], True)):
+            with self.subTest(wait_idle=expected):
+                args = parser.parse_args([*flag, "--", "0,0.8,50"])
+                with mock.patch.object(beep, "lineage", return_value=[77, 10]):
+                    argv = beep.play_argv(args, (0.0, 0.0, 0), args.notes)
+                self.assertEqual("--wait-idle" in argv, expected)
+                self.assertEqual(parser.parse_args(argv).wait_idle, expected)
 
     def test_fallback_spawns_listener_when_daemon_unavailable(self):
         args = beep.build_arg_parser().parse_args(["--root", "440", "--", "0,0.8,50"])

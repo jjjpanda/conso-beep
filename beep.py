@@ -234,7 +234,7 @@ def build_root_flags(args) -> list[str]:
 def lineage():
     import hostwin
 
-    return hostwin.lineage(os.getpid())
+    return hostwin.lineage(os.getppid())
 
 
 def play_argv(args, placement, notes):

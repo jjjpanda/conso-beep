@@ -95,7 +95,7 @@ class _Daemon:
     def play_request(self, request):
         try:
             with self.state_lock:
-                if self.controls["muted"]:
+                if self.controls["muted"] or getattr(request, "superseded", False):
                     return
             root_hz, gain, timbre = self.mic.resolve_for_args(
                 request,
