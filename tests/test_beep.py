@@ -305,6 +305,50 @@ class AudioDspTest(unittest.TestCase):
             self.assertEqual(ring._analyze_key_state(dummy), ("music", 7, 0.80))
             self.assertEqual(ring._analyze_key_state(dummy)[0], "talking")
 
+    def test_mic_ring_concurrent_stream_and_status(self):
+        ring = audio.MicRing()
+        ring._on_audio(np.full((audio.SAMPLE_RATE, 1), 0.05, dtype=np.float32), audio.SAMPLE_RATE, None, None)
+        opened = []
+
+        class FakeStream:
+            active = True
+
+            def start(self):
+                opened.append(self)
+
+            def close(self):
+                self.active = False
+
+        def slow_stream(**_kw):
+            time.sleep(0.02)
+            return FakeStream()
+
+        barrier = threading.Barrier(4)
+        errors = []
+
+        def worker():
+            try:
+                barrier.wait()
+                ring.ensure_stream()
+            except Exception as exc:
+                errors.append(exc)
+
+        with mock.patch.object(audio.sd, "InputStream", side_effect=slow_stream):
+            threads = [threading.Thread(target=worker) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(len(opened), 1)
+
+        with ring.lock:
+            ring.filled = 0
+        with mock.patch.object(ring, "ensure_stream", return_value=True), \
+                mock.patch.object(audio.time, "sleep", side_effect=lambda _s: ring.close()):
+            self.assertIsNone(ring.recent(audio.DAEMON_MIN_MIC_S))
+        self.assertFalse(ring.snapshot_status()["active"])
+
 
 class DaemonHttpTest(unittest.TestCase):
     @contextlib.contextmanager
@@ -729,6 +773,20 @@ class DispatchPlayTest(unittest.TestCase):
                     self.assertTrue(play.call_args.kwargs["before_play"]())
                 self.assertEqual(wait.call_count, waits)
                 tap.assert_called_once_with(2)
+
+    def test_sync_without_wait_idle_skips_typing_idle_import(self):
+        args = beep.build_arg_parser().parse_args(["--sync", "--root", "440", "--", "0,0.8,50"])
+        saved = sys.modules.pop("conso_beep.typing_idle", None)
+        try:
+            with mock.patch.object(audio, "resolve_mic", return_value=(440, 0.25, "sine")), \
+                    mock.patch.object(audio, "play_notes") as play, \
+                    mock.patch("conso_beep.haptics.tap"):
+                beep.dispatch_play(args, (0, 0, 0), args.notes)
+                self.assertTrue(play.call_args.kwargs["before_play"]())
+            self.assertNotIn("conso_beep.typing_idle", sys.modules)
+        finally:
+            if saved is not None:
+                sys.modules["conso_beep.typing_idle"] = saved
 
     def test_play_argv_wait_idle_and_lineage_parent_pid(self):
         parser = beep.build_arg_parser()

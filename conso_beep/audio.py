@@ -413,19 +413,25 @@ class MicRing:
         self.stream = None
         self.mute_until = 0.0
         self.lock = threading.Lock()
+        self._state_lock = threading.Lock()
         self._status_cache = None
         self._status_ts = 0.0
         self._mode = "idle"
         self._locked_key = None
 
     def close(self):
+        with self._state_lock:
+            self._close_locked()
+
+    def _close_locked(self):
         stream = self.stream
+        self.stream = None
+        self._status_cache = None
         if stream is not None:
             try:
                 stream.close()
             except Exception:
                 pass
-            self.stream = None
 
     def _on_audio(self, indata, frames, _time, _status):
         if time.monotonic() < self.mute_until:
@@ -444,22 +450,23 @@ class MicRing:
             self.filled = min(len(self.ring), self.filled + frames)
 
     def ensure_stream(self):
-        stream = self.stream
-        if stream is not None and stream.active:
-            return True
-        self.close()
-        with self.lock:
-            self.pos = 0
-            self.filled = 0
-        self._mode = "idle"
-        self._locked_key = None
-        try:
-            stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", callback=self._on_audio)
-            stream.start()
-            self.stream = stream
-            return True
-        except sd.PortAudioError:
-            return False
+        with self._state_lock:
+            stream = self.stream
+            if stream is not None and stream.active:
+                return True
+            self._close_locked()
+            with self.lock:
+                self.pos = 0
+                self.filled = 0
+            self._mode = "idle"
+            self._locked_key = None
+            try:
+                stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", callback=self._on_audio)
+                stream.start()
+                self.stream = stream
+                return True
+            except sd.PortAudioError:
+                return False
 
     def mute_playback(self):
         self.mute_until = float("inf")
@@ -479,16 +486,22 @@ class MicRing:
             head = n - pos
             return np.concatenate((self.ring[len(self.ring) - head:], self.ring[:pos]))
 
+    def _filled(self):
+        with self.lock:
+            return self.filled
+
     def recent(self, seconds):
         if not self.ensure_stream():
             return None
         min_samples = max(1, int(min(seconds, DAEMON_MIN_MIC_S) * SAMPLE_RATE))
         deadline = time.monotonic() + DAEMON_COLD_WAIT_S
-        while self.filled < min_samples and time.monotonic() < deadline:
-            if self.stream is None or not self.stream.active:
+        while self._filled() < min_samples and time.monotonic() < deadline:
+            with self._state_lock:
+                stream = self.stream
+            if stream is None or not stream.active:
                 return None
             time.sleep(0.025)
-        if self.filled < min_samples:
+        if self._filled() < min_samples:
             return None
         return self._slice_tail(seconds)
 
@@ -500,18 +513,23 @@ class MicRing:
     def _analyze_key_state(self, key_buf):
         chroma = compute_chroma(key_buf, SAMPLE_RATE)
         if chroma.sum() == 0:
-            self._mode = "silence"
-            self._locked_key = None
+            with self._state_lock:
+                self._mode = "silence"
+                self._locked_key = None
             return ("silence", None, 0.0)
 
         candidates = key_signature_candidates(chroma)
         top_pc, top_conf = candidates[0]
-        if self._mode == "music":
-            self._mode = "music" if top_conf >= MUSIC_EXIT_THRESHOLD else "talking"
-        else:
-            self._mode = "music" if top_conf >= MUSIC_CONFIDENCE_THRESHOLD else "talking"
+        with self._state_lock:
+            if self._mode == "music":
+                self._mode = "music" if top_conf >= MUSIC_EXIT_THRESHOLD else "talking"
+            else:
+                self._mode = "music" if top_conf >= MUSIC_CONFIDENCE_THRESHOLD else "talking"
 
-        if self._mode == "music":
+            if self._mode != "music":
+                self._locked_key = None
+                return (self._mode, top_pc, top_conf)
+
             if self._locked_key is None:
                 self._locked_key = top_pc
                 return ("music", self._locked_key, top_conf)
@@ -520,9 +538,6 @@ class MicRing:
                 self._locked_key = top_pc
                 return ("music", self._locked_key, top_conf)
             return ("music", self._locked_key, locked_conf)
-
-        self._locked_key = None
-        return (self._mode, top_pc, top_conf)
 
     def resolve_for_args(self, args, gain_override=None, timbre_override=None):
         if args.avoid_speech is not None:
@@ -567,20 +582,21 @@ class MicRing:
         return root_hz, gain, timbre
 
     def snapshot_status(self, seconds=2.0):
-        if self.stream is None or not self.stream.active:
-            return {
-                "active": False,
-                "ambient_db": None,
-                "key": None,
-                "key_confidence": None,
-                "quiet_hz": None,
-                "root_hz": None,
-                "gain": DEFAULT_GAIN,
-                "mode": "idle",
-            }
         now = time.monotonic()
-        if self._status_cache is not None and now - self._status_ts < STATUS_CACHE_TTL_S:
-            return dict(self._status_cache)
+        with self._state_lock:
+            if self.stream is None or not self.stream.active:
+                return {
+                    "active": False,
+                    "ambient_db": None,
+                    "key": None,
+                    "key_confidence": None,
+                    "quiet_hz": None,
+                    "root_hz": None,
+                    "gain": DEFAULT_GAIN,
+                    "mode": "idle",
+                }
+            if self._status_cache is not None and now - self._status_ts < STATUS_CACHE_TTL_S:
+                return dict(self._status_cache)
 
         short_buf = self._slice_tail(seconds)
         if short_buf is None or len(short_buf) == 0:
@@ -616,6 +632,8 @@ class MicRing:
             "gain": round(float(gain), 3),
             "mode": mode,
         }
-        self._status_cache = snapshot
-        self._status_ts = now
+        with self._state_lock:
+            if self.stream is not None and self.stream.active:
+                self._status_cache = snapshot
+                self._status_ts = time.monotonic()
         return dict(snapshot)

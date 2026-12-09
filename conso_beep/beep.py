@@ -298,11 +298,17 @@ def dispatch_play(args, placement, notes, port=DAEMON_PORT, parents=None):
     if args.sync:
         from . import audio
         from . import haptics
-        from .typing_idle import wait_for_idle
+
+        if args.wait_idle:
+            from .typing_idle import wait_for_idle
+
+            gate = wait_for_idle
+        else:
+            gate = lambda: True
 
         root_hz, gain, timbre = audio.resolve_mic(args)
         audio.play_notes(root_hz, gain, notes, *placement, timbre=timbre,
-                         before_play=haptics.with_taps(wait_for_idle if args.wait_idle else (lambda: True), placement[2]))
+                         before_play=haptics.with_taps(gate, placement[2]))
         return
     argv = play_argv(args, placement, notes) if parents is None else play_argv(args, placement, notes, parents=parents)
     if not send_to_daemon(argv, port=port):
