@@ -59,6 +59,9 @@ class BeepCliTest(unittest.TestCase):
         with silent:
             self.assertEqual(audio.resolve_mic(mic, source=lambda s: np.zeros(10))[::2], (500.0, "sine"))
         self.assertEqual(audio.resolve_mic(mic, source=lambda s: None)[::2], (500.0, "sine"))
+        quiet = beep.build_arg_parser().parse_args(["--avoid-speech", "1", "--default-root", "500"])
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(audio.resolve_mic(quiet, source=lambda s: np.zeros(audio.SAMPLE_RATE))[0], 500.0)
 
     def test_volume_flag(self):
         args = beep.build_arg_parser().parse_args(["--volume", "0.8", "--", "0,1,50"])

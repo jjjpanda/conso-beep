@@ -257,19 +257,20 @@ def best_key(buffer, sample_rate, quiet=False):
     return candidates[0]
 
 
-def detect_key(buffer, sample_rate):
+def detect_key(buffer, sample_rate, default=DEFAULT_ROOT_HZ):
     key = best_key(buffer, sample_rate)
     if key is None:
-        return DEFAULT_ROOT_HZ, DEFAULT_TIMBRE, "silence"
+        return default, DEFAULT_TIMBRE, "silence"
     pc, _ = key
     return key_root_hz(pc), "sine", f"detected key={KEY_SIGNATURES[pc]}"
 
 
-def detect_quiet_region(buffer, sample_rate):
-    return detect_quiet_freq(buffer, sample_rate), "marimba", "quietest region"
+def detect_quiet_region(buffer, sample_rate, default=DEFAULT_ROOT_HZ):
+    return detect_quiet_freq(buffer, sample_rate, default=default), "marimba", "quietest region"
 
 
-def detect_quiet_freq(buffer, sample_rate, band=(MAX_ROOT_HZ / 2, MAX_ROOT_HZ), smooth_hz=QUIET_SMOOTH_HZ, quiet=False):
+def detect_quiet_freq(buffer, sample_rate, band=(MAX_ROOT_HZ / 2, MAX_ROOT_HZ), smooth_hz=QUIET_SMOOTH_HZ, quiet=False,
+                      default=DEFAULT_ROOT_HZ):
     windowed = buffer * np.hanning(len(buffer))
     mag = np.abs(np.fft.rfft(windowed))
     freqs = np.fft.rfftfreq(len(buffer), 1 / sample_rate)
@@ -281,29 +282,29 @@ def detect_quiet_freq(buffer, sample_rate, band=(MAX_ROOT_HZ / 2, MAX_ROOT_HZ), 
     band_freqs = freqs[mask]
     if len(band_freqs) == 0:
         if not quiet:
-            print("[beep] no signal detected; falling back to 440 Hz", file=sys.stderr)
-        return DEFAULT_ROOT_HZ
+            print(f"[beep] no signal detected; falling back to {default:g} Hz", file=sys.stderr)
+        return default
 
     score = sum(w * np.interp(band_freqs * r, freqs, smoothed) for r, w, _ in TIMBRES["marimba"][0])
     if score.max() < 1e-6:
         if not quiet:
-            print("[beep] no signal detected; falling back to 440 Hz", file=sys.stderr)
-        return DEFAULT_ROOT_HZ
+            print(f"[beep] no signal detected; falling back to {default:g} Hz", file=sys.stderr)
+        return default
     if score.min() > 0.8 * score.mean():
         if not quiet:
-            print("[beep] no clear spectral gap; falling back to 440 Hz", file=sys.stderr)
-        return DEFAULT_ROOT_HZ
+            print(f"[beep] no clear spectral gap; falling back to {default:g} Hz", file=sys.stderr)
+        return default
     return float(band_freqs[np.argmin(score)])
 
 
-def classify_mic(buffer, sample_rate):
+def classify_mic(buffer, sample_rate, default=DEFAULT_ROOT_HZ):
     key = best_key(buffer, sample_rate)
     if key is None:
-        return DEFAULT_ROOT_HZ, DEFAULT_TIMBRE, "silence"
+        return default, DEFAULT_TIMBRE, "silence"
     pc, conf = key
     if conf >= MUSIC_CONFIDENCE_THRESHOLD:
         return key_root_hz(pc), "sine", f"music: {KEY_SIGNATURES[pc]} (confidence {conf:.2f})"
-    return detect_quiet_freq(buffer, sample_rate), "marimba", f"talking: no clear key signature (confidence {conf:.2f}), using quietest region"
+    return detect_quiet_freq(buffer, sample_rate, default=default), "marimba", f"talking: no clear key signature (confidence {conf:.2f}), using quietest region"
 
 
 MIC_ANALYZERS = {"--auto-key": detect_key, "--avoid-speech": detect_quiet_region, "--mic": classify_mic}
@@ -321,8 +322,8 @@ def ambient_level(buffer):
     return level_db, gain
 
 
-def analyze_mic(flag, buffer):
-    root_hz, timbre, what = MIC_ANALYZERS[flag](buffer, SAMPLE_RATE)
+def analyze_mic(flag, buffer, default_root=DEFAULT_ROOT_HZ):
+    root_hz, timbre, what = MIC_ANALYZERS[flag](buffer, SAMPLE_RATE, default=default_root)
     level_db, gain = ambient_level(buffer)
     return root_hz, gain, timbre, f"{what}, ambient {level_db:.0f} dBFS"
 
@@ -350,7 +351,7 @@ def resolve_mic(args, source=record_audio, gain_override=None, timbre_override=N
         if buf is None:
             root_hz, gain, timbre, what = _default_root(args), DEFAULT_GAIN, DEFAULT_TIMBRE, "default (no mic)"
         else:
-            root_hz, gain, timbre, what = analyze_mic(flag, buf)
+            root_hz, gain, timbre, what = analyze_mic(flag, buf, default_root=_default_root(args))
             if what.startswith("silence"):
                 root_hz = _default_root(args)
         desc = f"{what} ({flag} {seconds:.1f}s)"
@@ -550,7 +551,7 @@ class MicRing:
                 label = "detected key=" if flag == "--auto-key" else "music: "
                 what = f"{label}{KEY_SIGNATURES[pc]} (confidence {conf:.2f})"
             else:
-                root_hz = detect_quiet_freq(short_buf, SAMPLE_RATE)
+                root_hz = detect_quiet_freq(short_buf, SAMPLE_RATE, default=_default_root(args))
                 timbre = "marimba"
                 what = f"talking: no clear key signature (confidence {conf:.2f}), using quietest region"
             desc = f"{what}, ambient {level_db:.0f} dBFS ({flag} {seconds:.1f}s)"
