@@ -132,7 +132,8 @@ def build_arg_parser():
     parser.add_argument("--ticks", type=int, choices=range(4), default=None,
                         help="clicks before the melody (virtual-desktop distance); overrides auto-detection")
     parser.add_argument("--default-root", type=parse_root, default=None, metavar="ROOT",
-                        help="root when no music key is heard (no mic, silence, or no mic mode); default 440")
+                        help="fallback root: with no mic mode and no --root, or when the mic is unavailable, "
+                             "silent, or has no clear quiet region; default 440")
     parser.add_argument("--tone", choices=TONES, default=None,
                         help="tone to play; overrides the automatic choice")
     parser.add_argument("--volume", type=parse_clamped_float(0.0, 1.0, "--volume"), default=None,
