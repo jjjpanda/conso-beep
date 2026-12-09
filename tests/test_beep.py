@@ -714,6 +714,33 @@ class HostWindowTest(unittest.TestCase):
                 mock.patch.object(hostwin, "parent_map", return_value=parents):
             self.assertEqual(hostwin.anchors([[11, 12, 5], [8, 7], [3]]), [5, 7, None])
 
+    def test_posix_alive_handles_dead_eperm_and_overflow(self):
+        def fake_kill(pid, _sig):
+            if pid == 11:
+                raise ProcessLookupError
+            if pid == 12:
+                raise PermissionError
+            if pid == 13:
+                raise OverflowError
+        with mock.patch.object(hostwin.sys, "platform", "linux"), \
+                mock.patch.object(hostwin.os, "kill", side_effect=fake_kill), \
+                mock.patch.object(hostwin, "parent_map", side_effect=AssertionError):
+            self.assertEqual(hostwin.anchors([[11, 12, 5], [13, 7], [11, 13]]), [12, 7, None])
+
+    def test_posix_parent_map_parses_ps_and_falls_back(self):
+        out = "    1     0\n  123     1\n\n  456   123 extra\n  789   123\n"
+        result = mock.Mock(stdout=out)
+        with mock.patch.object(hostwin.sys, "platform", "darwin"), \
+                mock.patch.object(hostwin.subprocess, "run", return_value=result) as run:
+            self.assertEqual(hostwin.parent_map(), {1: 0, 123: 1, 789: 123})
+            self.assertEqual(run.call_args.args[0], ["ps", "-A", "-o", "pid=,ppid="])
+            self.assertEqual(run.call_args.kwargs["timeout"], hostwin.PS_TIMEOUT_S)
+            self.assertEqual(hostwin.lineage(789), [789, 123])
+        for exc in (FileNotFoundError(), hostwin.subprocess.TimeoutExpired("ps", 0.3)):
+            with mock.patch.object(hostwin.sys, "platform", "linux"), \
+                    mock.patch.object(hostwin.subprocess, "run", side_effect=exc):
+                self.assertEqual(hostwin.parent_map(), {})
+
     def test_lineage_flag_drops_invalid_pids(self):
         args = beep.build_arg_parser().parse_args([f"--lineage=0,1,{2**31},-4,,42", "--", "0,0.8,50"])
         self.assertEqual(args.lineage, [42])

@@ -23,7 +23,8 @@ X11 needs `libXss.so.1` for typing pauses and `libXinerama.so.1` for panning.
 - The beep pans toward the terminal's monitor on Windows, macOS, X11, Sway, and Hyprland.
 - Beeps from other desktops sound muffled.
 - Force Touch trackpads tap on each tick.
-- Playback waits for a pause in typing. Long waits need shorter pauses.
+- Playback waits for a pause in typing. Long waits need shorter pauses, and it plays anyway after 5 seconds.
+- A newer beep from the same terminal session drops any older one still waiting.
 - macOS needs Screen Recording to read window titles.
 - Wayland typing pauses need the `input` group.
 
@@ -32,4 +33,10 @@ X11 needs `libXss.so.1` for typing pauses and `libXinerama.so.1` for panning.
 ```bash
 python beep.py --root C5 -- 0,0.4,55 4,0.5,55 7,0.55,80
 python -S beep.py --mic --melody done
+```
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -v
 ```

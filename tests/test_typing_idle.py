@@ -74,6 +74,33 @@ class WaitForIdleTest(unittest.TestCase):
                 mock.patch("macos.idle_seconds", side_effect=OSError):
             self.assertIsNone(typing_idle._platform_idle_seconds()())
 
+    def linux_idle_source(self, env):
+        with mock.patch.object(typing_idle.sys, "platform", "linux"), \
+                mock.patch.dict(typing_idle.os.environ, env, clear=True), \
+                mock.patch("x11.idle_seconds", return_value=1.0) as x11_idle, \
+                mock.patch.object(typing_idle, "_evdev_idle_seconds", return_value="evdev") as evdev:
+            return typing_idle._platform_idle_seconds(), x11_idle, evdev
+
+    def test_linux_x11_session_uses_screensaver_idle(self):
+        source, x11_idle, evdev = self.linux_idle_source({"DISPLAY": ":0"})
+        self.assertIs(source, x11_idle)
+        evdev.assert_not_called()
+
+    def test_linux_wayland_sessions_use_evdev(self):
+        for env in ({"WAYLAND_DISPLAY": "wayland-0"}, {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}, {}):
+            with self.subTest(env=env):
+                source, x11_idle, evdev = self.linux_idle_source(env)
+                self.assertEqual(source, "evdev")
+                x11_idle.assert_not_called()
+
+    def test_linux_x11_without_libxss_disables_wait(self):
+        with mock.patch.object(typing_idle.sys, "platform", "linux"), \
+                mock.patch.dict(typing_idle.os.environ, {"DISPLAY": ":0"}, clear=True), \
+                mock.patch("x11._screensaver", side_effect=OSError("libXss.so.1")), \
+                mock.patch.object(typing_idle, "_evdev_idle_seconds") as evdev:
+            self.assertIsNone(typing_idle._platform_idle_seconds()())
+        evdev.assert_not_called()
+
     def test_evdev_without_readable_devices(self):
         with mock.patch.object(typing_idle.glob, "glob", return_value=[]), \
                 mock.patch.object(typing_idle.threading, "Thread"):
