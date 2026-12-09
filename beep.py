@@ -104,12 +104,13 @@ def build_arg_parser():
     parser = BeepArgumentParser(
         prog="beep.py",
         epilog=f"Mic SECONDS is capped at {MAX_RECORD_SECONDS:g}: a fresh recording with --sync, "
-               "otherwise a lookback over audio the daemon already heard. "
+               "otherwise a lookback over audio the daemon already heard. Without a mic mode, volume is 0.25. "
                "Notes must follow --, e.g. beep.py --root 440 -- -3,0.7,90",
     )
     root_group = parser.add_mutually_exclusive_group(required=False)
     root_group.add_argument("--root", type=parse_root, default=None,
-                            help="Hz number (523.25) or note name (C5, F#4, Bb3)")
+                            help=f"Hz number (523.25) or note name (C5, F#4, Bb3); default 440, max {MAX_ROOT_HZ:g}, "
+                                 "folded by octaves into 450-900 Hz")
     root_group.add_argument("--auto-key", nargs="?", type=parse_positive_float(MAX_RECORD_SECONDS, "--auto-key"),
                             const=DEFAULT_AUTO_KEY_SECONDS, default=None, metavar="SECONDS",
                             help=f"record SECONDS (default {DEFAULT_AUTO_KEY_SECONDS}) of mic audio, "
@@ -136,7 +137,9 @@ def build_arg_parser():
                         help="play a named melody instead of positional notes")
     parser.add_argument("--listen", action="store_true",
                         help="run the HTTP dashboard and rolling-buffer mic daemon")
-    parser.add_argument("notes", nargs="*", type=parse_note, metavar="semitones,vol,ms")
+    parser.add_argument("notes", nargs="*", type=parse_note, metavar="semitones,vol,ms",
+                        help="semitones from root (-48 to 48); vol 0-1, 0 is a rest; "
+                             "ms until the next note (0-10000), notes ring past it")
     return parser
 
 

@@ -102,6 +102,6 @@ def _hyprland(cwd):
     monitors = [(m["id"], m["x"], m["y"], m["x"] + round(m["width"] / m.get("scale", 1)),
                  m["y"] + round(m["height"] / m.get("scale", 1))) for m in screens]
     focused = next((m["activeWorkspace"]["id"] for m in screens if m.get("focused")), None)
-    visible = {m["activeWorkspace"]["id"] for m in screens}
+    visible = {m[key]["id"] for m in screens for key in ("activeWorkspace", "specialWorkspace") if key in m}
     return hostwin.place(monitors, client.get("monitor"),
                          *desktop_delta(client["workspace"]["id"], focused, visible))

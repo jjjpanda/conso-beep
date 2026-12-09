@@ -10,6 +10,8 @@ Python 3.10+.
 pip install sounddevice numpy
 ```
 
+On X11, typing pauses need `libXss.so.1` and monitor panning needs `libXinerama.so.1`.
+
 ## Layout
 
 - `beep.py` — stdlib-only CLI and daemon dispatcher (`python -S` fast path).

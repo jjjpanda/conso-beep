@@ -10,6 +10,7 @@ RELAX_EVERY_S = 5.0
 MIN_TYPING_IDLE_S = 0.05
 MAX_WAIT_S = 30.0
 POLL_S = 0.02
+RESCAN_S = 1.0
 
 
 def required_pause(waited_s):
@@ -41,26 +42,34 @@ def _windows_idle_seconds():
 
 
 def _evdev_idle_seconds():
-    paths = {os.path.realpath(p) for kind in ("kbd", "mouse") for p in glob.glob(f"/dev/input/by-*/*-event-{kind}")}
-    fds = []
-    for path in paths:
-        try:
-            fds.append(os.open(path, os.O_RDONLY | os.O_NONBLOCK))
-        except OSError:
-            pass
+    fds = {}
+
+    def rescan():
+        paths = {os.path.realpath(p) for kind in ("kbd", "mouse") for p in glob.glob(f"/dev/input/by-*/*-event-{kind}")}
+        for path in paths - set(fds.values()):
+            try:
+                fds[os.open(path, os.O_RDONLY | os.O_NONBLOCK)] = path
+            except OSError:
+                pass
+
+    rescan()
     if not fds:
         return lambda: None
     last = [time.monotonic() - MAX_WAIT_S]
 
     def watch():
-        while fds:
-            for fd in select.select(fds, [], [])[0]:
+        while True:
+            ready = select.select(list(fds), [], [], RESCAN_S)[0]
+            for fd in ready:
                 try:
                     os.read(fd, 4096)
                 except OSError:
-                    fds.remove(fd)
+                    del fds[fd]
                     os.close(fd)
-            last[0] = time.monotonic()
+            if ready:
+                last[0] = time.monotonic()
+            else:
+                rescan()
 
     threading.Thread(target=watch, daemon=True).start()
     return lambda: time.monotonic() - last[0]
