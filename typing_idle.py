@@ -55,7 +55,7 @@ def _evdev_idle_seconds():
     rescan()
     if not fds:
         return lambda: None
-    last = [time.monotonic() - MAX_WAIT_S]
+    last = [time.monotonic()]
 
     def watch():
         while True:

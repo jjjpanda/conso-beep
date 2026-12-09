@@ -723,6 +723,7 @@ class LinuxBackendTest(unittest.TestCase):
         self.assertEqual(spatial_linux.desktop_delta(0, 2), (-2, False))
         self.assertEqual(spatial_linux.desktop_delta(5, 1, {5}), (0, True))
         self.assertEqual(spatial_linux.desktop_delta(-98, 1), (None, False))
+        self.assertEqual(spatial_linux.desktop_delta(2, -1337), (None, False))
         self.assertEqual(spatial_linux.desktop_delta(None, 1), (None, None))
 
     def detect_sway(self, window, workspaces):

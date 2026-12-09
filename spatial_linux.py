@@ -25,7 +25,7 @@ def desktop_delta(window, current, visible=()):
         return (None, None)
     if window == current or window >= STICKY_DESKTOP or window in visible:
         return (0, True)
-    return (window - current, False) if window >= 0 else (None, False)
+    return (window - current, False) if window >= 0 and current >= 0 else (None, False)
 
 
 def _ipc(*cmd):

@@ -74,11 +74,11 @@ class WaitForIdleTest(unittest.TestCase):
         with mock.patch.object(typing_idle.glob, "glob", return_value=[]):
             self.assertIsNone(typing_idle._evdev_idle_seconds()())
 
-    def test_evdev_starts_idle(self):
+    def test_evdev_starts_active(self):
         with mock.patch.object(typing_idle.glob, "glob", return_value=["/dev/input/by-id/k-event-kbd"]), \
                 mock.patch.object(typing_idle.os, "open", return_value=99), \
                 mock.patch.object(typing_idle.os, "O_NONBLOCK", 0, create=True), \
                 mock.patch.object(typing_idle.threading, "Thread"):
             idle = typing_idle._evdev_idle_seconds()()
-        self.assertGreaterEqual(idle, typing_idle.MAX_WAIT_S)
-        self.assertLess(idle, typing_idle.MAX_WAIT_S + 60)
+        self.assertGreaterEqual(idle, 0.0)
+        self.assertLess(idle, typing_idle.TYPING_IDLE_S)
