@@ -21,7 +21,11 @@ if str(ROOT) not in sys.path:
 import audio
 import beep
 import daemon
+import haptics
+import hostwin
 import spatial
+import spatial_linux
+import spatial_mac
 
 
 class BeepCliTest(unittest.TestCase):
@@ -419,12 +423,14 @@ class DaemonHttpTest(unittest.TestCase):
 
     def test_port_audio_error_reinitializes_and_retries(self):
         with mock.patch.object(daemon.sd, "_terminate") as term, mock.patch.object(daemon.sd, "_initialize") as init, \
+                mock.patch.object(haptics, "tap") as tap, \
                 self.running_daemon(play_errors=[daemon.sd.PortAudioError("device lost")]) as (port, _token, played, played_event):
-            self.assertTrue(beep.send_to_daemon(["--root", "440", "--", "0,0.8,50"], port=port))
+            self.assertTrue(beep.send_to_daemon(["--root", "440", "--ticks=2", "--", "0,0.8,50"], port=port))
             self.assertTrue(played_event.wait(timeout=2.0))
             self.assertEqual(len(played), 1)
             term.assert_called_once()
             init.assert_called_once()
+            tap.assert_called_once_with(2)
 
     def test_typing_holds_queue_then_plays_in_order(self):
         waiting = threading.Event()
@@ -569,15 +575,17 @@ class DaemonHttpTest(unittest.TestCase):
         args = parser.parse_args(["--listen", "--root", "440", "--", "0,0.8,50"])
         holder = daemon._DaemonHTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
         try:
-            with mock.patch.object(audio, "play_notes") as play:
+            with mock.patch.object(audio, "play_notes") as play, \
+                    mock.patch.object(daemon, "wait_for_idle", return_value=True) as wait:
                 rc = daemon.serve(args, parser.parse_args, lambda req: (0.25, 0.0, 0), beep.MELODIES, port=holder.server_port)
+                self.assertTrue(play.call_args.kwargs["before_play"]())
         finally:
             holder.server_close()
         self.assertEqual(rc, 0)
         play.assert_called_once()
         self.assertEqual(play.call_args.args[2], args.notes)
         self.assertEqual(play.call_args.args[3:6], (0.25, 0.0, 0))
-        self.assertIs(play.call_args.kwargs["before_play"], daemon.wait_for_idle)
+        wait.assert_called_once_with()
 
     def test_security(self):
         with self.running_daemon() as (port, token, _played, _played_event):
@@ -607,11 +615,14 @@ class DaemonHttpTest(unittest.TestCase):
 class DispatchPlayTest(unittest.TestCase):
     def test_sync_uses_typing_gate(self):
         args = beep.build_arg_parser().parse_args(["--sync", "--root", "440", "--", "0,0.8,50"])
-        with mock.patch("typing_idle.wait_for_idle") as wait, \
+        with mock.patch("typing_idle.wait_for_idle", return_value=True) as wait, \
                 mock.patch.object(audio, "resolve_mic", return_value=(440, 0.25, "sine")), \
-                mock.patch.object(audio, "play_notes") as play:
-            beep.dispatch_play(args, (0, 0, 0), args.notes)
-        self.assertIs(play.call_args.kwargs["before_play"], wait)
+                mock.patch.object(audio, "play_notes") as play, \
+                mock.patch("haptics.tap") as tap:
+            beep.dispatch_play(args, (0, 0, 2), args.notes)
+            self.assertTrue(play.call_args.kwargs["before_play"]())
+        wait.assert_called_once_with()
+        tap.assert_called_once_with(2)
 
     def test_fallback_spawns_listener_when_daemon_unavailable(self):
         args = beep.build_arg_parser().parse_args(["--root", "440", "--", "0,0.8,50"])
@@ -652,6 +663,175 @@ class SpatialTest(unittest.TestCase):
         self.assertEqual(spatial.resolve_spatial_values(-0.6, 0, True, "monitor 1/3"), (-0.6, 0.0, 0, "monitor 1/3"))
         self.assertEqual(spatial.resolve_spatial_values(0.0, -2, False), (-1.0, 0.85, 2, "desktop -2"))
         self.assertEqual(spatial.resolve_spatial_values(0.3, None, False), (0.3, 0.70, 1, "other desktop"))
+
+
+SIDE_BY_SIDE = [("L", 0, 0, 1920, 1080), ("R", 1920, 0, 3840, 1080)]
+
+
+class HostWindowTest(unittest.TestCase):
+    def test_ancestor_chain_stops_at_init_and_loops(self):
+        self.assertEqual(hostwin.ancestor_chain(40, {40: 30, 30: 20, 20: 1}), [40, 30, 20])
+        self.assertEqual(hostwin.ancestor_chain(5, {5: 6, 6: 5}), [5, 6])
+
+    def test_find_host_prefers_ancestor_then_term_program(self):
+        windows = [(1, 99, "Firefox", "foo"), (2, 30, "Terminal", "foo"), (3, 77, "Code", "foo - Code")]
+        with mock.patch.object(hostwin, "parent_map", return_value={40: 30, 30: 1}):
+            self.assertEqual(hostwin.find_host(windows, "/work/foo", pid=40), 2)
+        with mock.patch.object(hostwin, "parent_map", return_value={}), \
+                mock.patch.dict("os.environ", {"TERM_PROGRAM": "vscode"}):
+            self.assertEqual(hostwin.find_host(windows, "/work/foo", pid=40), 3)
+
+    def test_monitor_of_uses_largest_overlap(self):
+        self.assertEqual(hostwin.monitor_of(SIDE_BY_SIDE, (1800, 0, 2400, 800)), "R")
+        self.assertIsNone(hostwin.monitor_of([], (0, 0, 1, 1)))
+
+    def test_monitor_of_falls_back_to_nearest(self):
+        self.assertEqual(hostwin.monitor_of(SIDE_BY_SIDE, (4000, 100, 4200, 300)), "R")
+        self.assertEqual(hostwin.monitor_of(SIDE_BY_SIDE, (-500, 2000, -100, 2200)), "L")
+
+
+class MacBackendTest(unittest.TestCase):
+    SPACES = [
+        {"Current Space": {"id64": 3}, "Spaces": [{"id64": 3}, {"id64": 4}, {"id64": 9}]},
+        {"Current Space": {"ManagedSpaceID": 7}, "Spaces": [{"ManagedSpaceID": 7}]},
+    ]
+
+    def test_space_delta(self):
+        self.assertEqual(spatial_mac.space_delta(self.SPACES, [3]), (0, True))
+        self.assertEqual(spatial_mac.space_delta(self.SPACES, [9]), (2, False))
+        self.assertEqual(spatial_mac.space_delta(self.SPACES, [7]), (0, True))
+        self.assertEqual(spatial_mac.space_delta(self.SPACES, [55]), (None, None))
+
+    def test_detect_pans_right_and_muffles_other_space(self):
+        window = {"kCGWindowNumber": 8, "kCGWindowOwnerPID": 30, "kCGWindowOwnerName": "Terminal",
+                  "kCGWindowLayer": 0, "kCGWindowBounds": {"X": 2000, "Y": 10, "Width": 800, "Height": 600}}
+        tiny = dict(window, kCGWindowNumber=9, kCGWindowBounds={"X": 0, "Y": 0, "Width": 10, "Height": 10})
+        with mock.patch("macos.window_list", return_value=[tiny, window]), \
+                mock.patch("macos.displays", return_value=SIDE_BY_SIDE), \
+                mock.patch("macos.managed_spaces", return_value=self.SPACES), \
+                mock.patch("macos.window_spaces", return_value=[4]) as spaces, \
+                mock.patch.object(hostwin, "parent_map", return_value={}):
+            self.assertEqual(spatial_mac.detect("/x"), (1.0, 0.70, 1, "desktop +1"))
+        spaces.assert_called_once_with(8)
+
+
+class LinuxBackendTest(unittest.TestCase):
+    def test_desktop_delta(self):
+        self.assertEqual(spatial_linux.desktop_delta(2, 2), (0, True))
+        self.assertEqual(spatial_linux.desktop_delta(spatial_linux.STICKY_DESKTOP, 0), (0, True))
+        self.assertEqual(spatial_linux.desktop_delta(2 ** 64 - 1, 0), (0, True))
+        self.assertEqual(spatial_linux.desktop_delta(0, 2), (-2, False))
+        self.assertEqual(spatial_linux.desktop_delta(5, 1, {5}), (0, True))
+        self.assertEqual(spatial_linux.desktop_delta(-98, 1), (None, False))
+        self.assertEqual(spatial_linux.desktop_delta(None, 1), (None, None))
+
+    def detect_sway(self, window, workspaces):
+        name, num = window
+        tree = {"type": "root", "nodes": [{"type": "output", "name": "R", "nodes": [
+            {"type": "workspace", "name": name, "num": num,
+             "nodes": [{"id": 11, "pid": 30, "app_id": "foot", "name": "foo"}]}]}]}
+        outputs = [{"name": n, "active": True, "rect": {"x": l, "y": t, "width": r - l, "height": b - t}}
+                   for n, l, t, r, b in SIDE_BY_SIDE]
+        replies = {"get_tree": tree, "get_outputs": outputs,
+                   "get_workspaces": [{"name": n, "num": k, "focused": f, "visible": v} for n, k, f, v in workspaces]}
+        with mock.patch.dict("os.environ", {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/s"}), \
+                mock.patch.object(spatial_linux, "_ipc", side_effect=lambda *cmd: replies[cmd[-1]]), \
+                mock.patch.object(hostwin, "parent_map", return_value={}):
+            return spatial_linux.detect("/work/foo")
+
+    def test_sway(self):
+        numbered = [("1", 1, True, True), ("3", 3, False, False)]
+        self.assertEqual(self.detect_sway(("3", 3), numbered), (1.0, 0.85, 2, "desktop +2"))
+
+    def test_sway_named_workspaces(self):
+        named = [("web", -1, True, True), ("chat", -1, False, False), ("mail", -1, False, True)]
+        self.assertEqual(self.detect_sway(("chat", -1), named), (0.6, 0.70, 1, "other desktop"))
+        self.assertEqual(self.detect_sway(("mail", -1), named), (0.6, 0.0, 0, "monitor 2/2"))
+
+    def test_hyprland(self):
+        clients = [{"address": "0xa", "pid": 30, "class": "kitty", "title": "foo", "monitor": 0,
+                    "workspace": {"id": 2}}]
+        monitors = [{"id": 0, "x": 0, "y": 0, "width": 3840, "height": 2160, "scale": 2.0,
+                     "activeWorkspace": {"id": 2}, "focused": True},
+                    {"id": 1, "x": 1920, "y": 0, "width": 1920, "height": 1080, "activeWorkspace": {"id": 5}}]
+        replies = {"clients": clients, "monitors": monitors}
+        env = {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "", "HYPRLAND_INSTANCE_SIGNATURE": "x"}
+        with mock.patch.dict("os.environ", env), \
+                mock.patch.object(spatial_linux, "_ipc", side_effect=lambda *cmd: replies[cmd[-1]]), \
+                mock.patch.object(hostwin, "parent_map", return_value={}):
+            self.assertEqual(spatial_linux.detect("/work/foo"), (-0.6, 0.0, 0, "monitor 1/2"))
+
+    def test_x11(self):
+        class FakeDisplay:
+            root = 1
+            props = {(1, "_NET_CLIENT_LIST"): [7], (7, "_NET_WM_PID"): [30], (7, "_NET_WM_DESKTOP"): [0],
+                     (1, "_NET_CURRENT_DESKTOP"): [1]}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                pass
+
+            def cardinals(self, win, name):
+                return self.props.get((win, name), [])
+
+            def text(self, _win, name):
+                return {"WM_CLASS": "xterm\0XTerm\0", "_NET_WM_NAME": "foo"}.get(name, "")
+
+            def rect(self, _win):
+                return (100, 100, 900, 700)
+
+            def monitors(self):
+                return SIDE_BY_SIDE
+
+        with mock.patch.dict("os.environ", {"WAYLAND_DISPLAY": "", "DISPLAY": ":0"}), \
+                mock.patch("x11.Display", FakeDisplay), \
+                mock.patch.object(hostwin, "parent_map", return_value={}):
+            self.assertEqual(spatial_linux.detect("/work/foo"), (-1.0, 0.70, 1, "desktop -1"))
+            FakeDisplay.props[(7, "_NET_WM_DESKTOP")] = [2 ** 64 - 1]
+            self.assertEqual(spatial_linux.detect("/work/foo")[:3], (-0.6, 0.0, 0))
+
+    def test_ipc_calls_fit_detect_timeout(self):
+        worst = hostwin.PS_TIMEOUT_S + 3 * spatial_linux.IPC_TIMEOUT_S
+        self.assertLess(worst, spatial.DETECT_TIMEOUT_S * 0.9)
+
+    def test_unsupported_wayland_and_backend_errors_fall_back(self):
+        with mock.patch.dict("os.environ", {"WAYLAND_DISPLAY": "wayland-0", "SWAYSOCK": "",
+                                            "HYPRLAND_INSTANCE_SIGNATURE": ""}):
+            self.assertEqual(spatial_linux.detect(None)[:3], (0.0, 0.0, 0))
+        with mock.patch.object(spatial.sys, "platform", "linux"), \
+                mock.patch.object(spatial_linux, "detect", side_effect=OSError):
+            self.assertEqual(spatial.detect_spatial("/x"), (0.0, 0.0, 0, "fallback"))
+
+
+class HapticsTest(unittest.TestCase):
+    def test_taps_follow_gate(self):
+        hits = []
+        with mock.patch.object(haptics, "actuator", return_value=lambda: hits.append(1)), \
+                mock.patch.object(haptics.threading, "Thread",
+                                  side_effect=lambda target, daemon: mock.Mock(start=target)), \
+                mock.patch.object(haptics.time, "sleep"):
+            self.assertFalse(haptics.with_taps(lambda: False, 3)())
+            self.assertTrue(haptics.with_taps(lambda: True, 3)())
+            self.assertTrue(haptics.with_taps(lambda: True, 0)())
+        self.assertEqual(len(hits), 3)
+
+    def test_taps_fire_once_per_gate(self):
+        with mock.patch.object(haptics, "tap") as tap:
+            before_play = haptics.with_taps(lambda: True, 2)
+            self.assertTrue(before_play())
+            self.assertTrue(before_play())
+        tap.assert_called_once_with(2)
+
+    def test_no_actuator_off_mac(self):
+        haptics._load_actuator.cache_clear()
+        with mock.patch.object(haptics.sys, "platform", "linux"):
+            self.assertIsNone(haptics.actuator())
+            with mock.patch.object(haptics.threading, "Thread") as thread:
+                haptics.warm()
+            thread.assert_not_called()
+        haptics._load_actuator.cache_clear()
 
 
 if __name__ == "__main__":

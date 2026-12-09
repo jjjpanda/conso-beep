@@ -433,22 +433,32 @@ if sys.platform == "win32":
 
 
 def detect_spatial(cwd: str | pathlib.Path | None = None) -> tuple[float, float, int, str]:
-    if sys.platform != "win32":
-        return (0.0, 0.0, 0, "non-windows")
     result = [(0.0, 0.0, 0, "timeout")]
-    worker = threading.Thread(target=lambda: result.__setitem__(0, _detect_windows(cwd or os.getcwd())), daemon=True)
+    worker = threading.Thread(target=lambda: result.__setitem__(0, _detect(cwd or os.getcwd())), daemon=True)
     worker.start()
     worker.join(DETECT_TIMEOUT_S)
     return result[0]
 
 
-def _detect_windows(cwd: str | pathlib.Path) -> tuple[float, float, int, str]:
+def _detect(cwd: str | pathlib.Path) -> tuple[float, float, int, str]:
     try:
-        hwnd = _find_host_hwnd(cwd)
-        if not hwnd:
-            return (0.0, 0.0, 0, "no window")
-        mon_pan, col, total = _get_monitor_pan(hwnd)
-        delta, on_current = _get_desktop_info(hwnd)
-        return resolve_spatial_values(mon_pan, delta, on_current, f"monitor {col}/{total}")
+        if sys.platform == "win32":
+            return _detect_windows(cwd)
+        if sys.platform == "darwin":
+            import spatial_mac as backend
+        elif sys.platform.startswith("linux"):
+            import spatial_linux as backend
+        else:
+            return (0.0, 0.0, 0, "unsupported")
+        return backend.detect(cwd)
     except Exception:
         return (0.0, 0.0, 0, "fallback")
+
+
+def _detect_windows(cwd: str | pathlib.Path) -> tuple[float, float, int, str]:
+    hwnd = _find_host_hwnd(cwd)
+    if not hwnd:
+        return (0.0, 0.0, 0, "no window")
+    mon_pan, col, total = _get_monitor_pan(hwnd)
+    delta, on_current = _get_desktop_info(hwnd)
+    return resolve_spatial_values(mon_pan, delta, on_current, f"monitor {col}/{total}")

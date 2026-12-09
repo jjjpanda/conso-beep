@@ -13,6 +13,7 @@ import time
 import sounddevice as sd
 
 import audio
+import haptics
 from typing_idle import TYPING_IDLE_S, idle_seconds, wait_for_idle
 
 DAEMON_PORT = 47392
@@ -31,326 +32,342 @@ class _DaemonHTTPServer(http.server.ThreadingHTTPServer):
         super().server_bind()
 
 
-def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, ready_event=None, bound_port_out=None):
-    """Run the localhost HTTP dashboard and playback daemon."""
-    token = secrets.token_hex(16)
-    controls = {"muted": False, "gain_override": None, "keep_alive": False}
-    state_lock = threading.Lock()
-    activity = {"ts": time.monotonic(), "pending": 0}
-    stop_event = threading.Event()
-    mic = audio.MicRing()
-    play_queue: queue.Queue = queue.Queue()
+class _Daemon:
+    def __init__(self, parse_request, resolve_spatial_fn, melodies):
+        self.parse_request = parse_request
+        self.resolve_spatial_fn = resolve_spatial_fn
+        self.melodies = melodies
+        self.token = secrets.token_hex(16)
+        self.controls = {"muted": False, "gain_override": None, "keep_alive": False}
+        self.state_lock = threading.Lock()
+        self.activity = {"ts": time.monotonic(), "pending": 0}
+        self.stop_event = threading.Event()
+        self.mic = audio.MicRing()
+        self.play_queue: queue.Queue = queue.Queue()
 
-    def enqueue(request):
-        with state_lock:
+    def enqueue(self, request):
+        with self.state_lock:
             request.queued_at = time.monotonic()
-            activity["ts"] = request.queued_at
-            activity["pending"] += 1
-            play_queue.put(request)
+            self.activity["ts"] = request.queued_at
+            self.activity["pending"] += 1
+            self.play_queue.put(request)
 
-    def cancelled():
-        with state_lock:
-            return stop_event.is_set() or controls["muted"]
+    def cancelled(self):
+        with self.state_lock:
+            return self.stop_event.is_set() or self.controls["muted"]
 
-    def ready_to_play(request):
-        if request.wait_idle and not wait_for_idle(cancelled, since=request.queued_at):
+    def ready_to_play(self, request):
+        if request.wait_idle and not wait_for_idle(self.cancelled, since=request.queued_at):
             return False
-        mic.mute_playback()
+        self.mic.mute_playback()
         return True
 
-    def current_gain(request):
-        with state_lock:
-            override = controls["gain_override"]
+    def current_gain(self, request):
+        with self.state_lock:
+            override = self.controls["gain_override"]
         if override is not None:
             return override
         seconds = next((s for s in (request.auto_key, request.avoid_speech, request.mic) if s is not None), None)
         if seconds is not None:
-            return mic.recent_gain(seconds)
+            return self.mic.recent_gain(seconds)
         return audio.DEFAULT_GAIN
 
-    def play_request(request):
+    def play_request(self, request):
         try:
-            with state_lock:
-                if controls["muted"]:
+            with self.state_lock:
+                if self.controls["muted"]:
                     return
-            root_hz, gain, timbre = mic.resolve_for_args(
+            root_hz, gain, timbre = self.mic.resolve_for_args(
                 request,
                 timbre_override=getattr(request, "timbre_override", None),
             )
-            placement = resolve_spatial_fn(request)
-            try:
+            placement = self.resolve_spatial_fn(request)
+            gate = haptics.with_taps(lambda: self.ready_to_play(request), placement[2])
+
+            def play():
                 audio.play_notes(root_hz, gain, request.notes, *placement, wait=True, timbre=timbre,
-                                 before_play=lambda: ready_to_play(request), get_gain=lambda: current_gain(request))
+                                 before_play=gate, get_gain=lambda: self.current_gain(request))
+
+            try:
+                play()
             except sd.PortAudioError:
-                mic.close()
+                self.mic.close()
                 sd._terminate()
                 sd._initialize()
-                audio.play_notes(root_hz, gain, request.notes, *placement, wait=True, timbre=timbre,
-                                 before_play=lambda: ready_to_play(request), get_gain=lambda: current_gain(request))
+                play()
             finally:
-                mic.unmute_playback()
+                self.mic.unmute_playback()
         except Exception as e:
             print(f"[beep] daemon playback error: {e!r}", file=sys.stderr)
 
-    def worker_loop():
+    def worker_loop(self):
         while True:
-            request = play_queue.get()
+            request = self.play_queue.get()
             if request is None:
                 break
             try:
-                if stop_event.is_set():
+                if self.stop_event.is_set():
                     break
-                play_request(request)
+                self.play_request(request)
             finally:
-                with state_lock:
-                    activity["pending"] -= 1
-                    activity["ts"] = time.monotonic()
+                with self.state_lock:
+                    self.activity["pending"] -= 1
+                    self.activity["ts"] = time.monotonic()
 
-    class Handler(http.server.BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
+    def idle_expired(self):
+        with self.state_lock:
+            return (
+                not self.controls["keep_alive"]
+                and self.activity["pending"] == 0
+                and (time.monotonic() - self.activity["ts"]) >= DAEMON_IDLE_S
+            )
 
-        def log_message(self, format, *args):
-            pass
+    def status(self):
+        mic_status = self.mic.snapshot_status()
+        with self.state_lock:
+            ctrl = dict(self.controls)
+            if ctrl["keep_alive"]:
+                idle_remaining = None
+            elif self.activity["pending"]:
+                idle_remaining = DAEMON_IDLE_S
+            else:
+                idle_remaining = max(0, round(DAEMON_IDLE_S - (time.monotonic() - self.activity["ts"])))
+            ctrl["idle_remaining_s"] = idle_remaining
+            pending = self.activity["pending"]
+        input_idle_s = idle_seconds()
+        return {
+            "mic": mic_status,
+            "controls": ctrl,
+            "queue": pending,
+            "input": {
+                "idle_s": input_idle_s,
+                "idle": None if input_idle_s is None else input_idle_s > TYPING_IDLE_S,
+            },
+            "melodies": list(self.melodies.keys()),
+            "melody_notes": {k: " ".join(v) for k, v in self.melodies.items()},
+        }
 
-        def _valid_origin_and_host(self):
-            bound = self.server.server_port
-            host = (self.headers.get("Host") or "").strip().lower()
-            allowed_hosts = {f"127.0.0.1:{bound}", f"localhost:{bound}", "127.0.0.1", "localhost"}
-            if host not in allowed_hosts:
+    def dashboard_argv(self, body):
+        melody_name = body.get("melody")
+        raw_notes = body.get("notes")
+        use_mic = body.get("use_mic", True)
+        if not isinstance(use_mic, bool):
+            return "use_mic must be boolean"
+        if melody_name is not None:
+            if not isinstance(melody_name, str) or melody_name not in self.melodies:
+                return "unknown melody"
+            note_tokens = list(self.melodies[melody_name])
+        elif isinstance(raw_notes, str):
+            note_tokens = raw_notes.split()
+        elif isinstance(raw_notes, list) and all(isinstance(x, str) for x in raw_notes):
+            note_tokens = raw_notes
+        else:
+            return "expected melody or notes"
+        if not note_tokens:
+            return "at least one note is required"
+        try:
+            pan = float(body.get("pan", 0.0))
+            muffle = float(body.get("muffle", 0.0))
+            ticks = int(body.get("ticks", 0))
+        except (TypeError, ValueError):
+            return "invalid spatial parameter"
+        return (["--mic"] if use_mic else []) + [
+            f"--pan={pan:.4f}",
+            f"--muffle={muffle:.4f}",
+            f"--ticks={ticks}",
+            "--",
+            *note_tokens,
+        ]
+
+    def play(self, body):
+        if isinstance(body, dict) and "argv" not in body:
+            argv = self.dashboard_argv(body)
+            if isinstance(argv, str):
+                return 400, {"error": argv}
+            timbre_req = body.get("timbre")
+            wait_idle = False
+        else:
+            argv = body.get("argv") if isinstance(body, dict) else body
+            timbre_req = None
+            wait_idle = True
+        if not isinstance(argv, list) or not all(isinstance(x, str) for x in argv):
+            return 400, {"error": "expected list of strings"}
+        try:
+            request = self.parse_request(argv)
+        except (Exception, SystemExit) as e:
+            return 400, {"error": repr(e)}
+        request.wait_idle = wait_idle
+        request.timbre_override = timbre_req if timbre_req in audio.TIMBRES else None
+        with self.state_lock:
+            self.activity["ts"] = time.monotonic()
+            muted = self.controls["muted"]
+        if request.notes and not muted:
+            if wait_idle:
+                self.enqueue(request)
+            else:
+                threading.Thread(target=self.play_request, args=(request,), daemon=True).start()
+        return 200, {"ok": True, "muted": muted}
+
+    @staticmethod
+    def controls_error(body):
+        if not isinstance(body, dict):
+            return "expected JSON object"
+        if "muted" in body and not isinstance(body["muted"], bool):
+            return "muted must be boolean"
+        if "keep_alive" in body and not isinstance(body["keep_alive"], bool):
+            return "keep_alive must be boolean"
+        go = body.get("gain_override")
+        if go is not None and (not isinstance(go, (int, float)) or isinstance(go, bool) or not math.isfinite(go) or go < 0.0 or go > 1.0):
+            return "gain_override must be null or in [0, 1]"
+        return None
+
+    def update_controls(self, body):
+        error = self.controls_error(body)
+        if error:
+            return 400, {"error": error}
+        go = body.get("gain_override")
+        with self.state_lock:
+            self.activity["ts"] = time.monotonic()
+            if "muted" in body:
+                self.controls["muted"] = body["muted"]
+            if "keep_alive" in body:
+                self.controls["keep_alive"] = body["keep_alive"]
+            if "gain_override" in body:
+                self.controls["gain_override"] = None if go is None else float(go)
+            return 200, {"controls": dict(self.controls)}
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format, *args):
+        pass
+
+    @property
+    def state(self) -> _Daemon:
+        return self.server.state
+
+    def _valid_origin_and_host(self):
+        bound = self.server.server_port
+        host = (self.headers.get("Host") or "").strip().lower()
+        allowed_hosts = {f"127.0.0.1:{bound}", f"localhost:{bound}", "127.0.0.1", "localhost"}
+        if host not in allowed_hosts:
+            return False
+        origin = self.headers.get("Origin")
+        if origin is not None:
+            allowed_origins = {f"http://127.0.0.1:{bound}", f"http://localhost:{bound}"}
+            if origin.strip().lower() not in allowed_origins:
                 return False
-            origin = self.headers.get("Origin")
-            if origin is not None:
-                allowed_origins = {f"http://127.0.0.1:{bound}", f"http://localhost:{bound}"}
-                if origin.strip().lower() not in allowed_origins:
-                    return False
-            return True
+        return True
 
-        def _valid_token(self):
-            supplied = self.headers.get("X-Conso-Token", "")
-            return hmac.compare_digest(supplied, token)
+    def _valid_token(self):
+        supplied = self.headers.get("X-Conso-Token", "")
+        return hmac.compare_digest(supplied, self.state.token)
 
-        def _send_bytes(self, status, content_type, body):
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+    def _send_bytes(self, status, content_type, body):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
 
-        def _send_json(self, status, payload):
-            self._send_bytes(status, "application/json; charset=utf-8", json.dumps(payload).encode("utf-8"))
+    def _send_json(self, status, payload):
+        self._send_bytes(status, "application/json; charset=utf-8", json.dumps(payload).encode("utf-8"))
 
-        def _read_json_body(self):
-            raw_len = self.headers.get("Content-Length")
-            if raw_len is None:
-                self._send_json(400, {"error": "missing Content-Length"})
-                return None
-            try:
-                length = int(raw_len)
-            except ValueError:
-                self._send_json(400, {"error": "invalid Content-Length"})
-                return None
-            if length < 0:
-                self._send_json(400, {"error": "invalid Content-Length"})
-                return None
-            if length > DAEMON_MAX_MSG_BYTES:
-                self._send_json(413, {"error": "payload too large"})
-                return None
-            raw = self.rfile.read(length)
-            try:
-                return json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                self._send_json(400, {"error": "invalid JSON"})
-                return None
+    def _read_json_body(self):
+        raw_len = self.headers.get("Content-Length")
+        if raw_len is None:
+            self._send_json(400, {"error": "missing Content-Length"})
+            return None
+        try:
+            length = int(raw_len)
+        except ValueError:
+            self._send_json(400, {"error": "invalid Content-Length"})
+            return None
+        if length < 0:
+            self._send_json(400, {"error": "invalid Content-Length"})
+            return None
+        if length > DAEMON_MAX_MSG_BYTES:
+            self._send_json(413, {"error": "payload too large"})
+            return None
+        raw = self.rfile.read(length)
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._send_json(400, {"error": "invalid JSON"})
+            return None
 
-        def do_GET(self):
-            if not self._valid_origin_and_host():
-                self._send_json(403, {"error": "forbidden"})
-                return
-            path = self.path.split("?", 1)[0]
-            if path == "/":
-                html = DASHBOARD_HTML.read_text(encoding="utf-8").replace("{{TOKEN}}", token)
-                self._send_bytes(200, "text/html; charset=utf-8", html.encode("utf-8"))
-                return
-            if path == "/api/status":
-                mic_status = mic.snapshot_status()
-                with state_lock:
-                    ctrl = dict(controls)
-                    if ctrl["keep_alive"]:
-                        idle_remaining = None
-                    elif activity["pending"]:
-                        idle_remaining = DAEMON_IDLE_S
-                    else:
-                        idle_remaining = max(0, round(DAEMON_IDLE_S - (time.monotonic() - activity["ts"])))
-                    ctrl["idle_remaining_s"] = idle_remaining
-                    pending = activity["pending"]
-                input_idle_s = idle_seconds()
-                self._send_json(
-                    200,
-                    {
-                        "mic": mic_status,
-                        "controls": ctrl,
-                        "queue": pending,
-                        "input": {
-                            "idle_s": input_idle_s,
-                            "idle": None if input_idle_s is None else input_idle_s > TYPING_IDLE_S,
-                        },
-                        "melodies": list(melodies.keys()),
-                        "melody_notes": {k: " ".join(v) for k, v in melodies.items()},
-                    },
-                )
-                return
+    def do_GET(self):
+        if not self._valid_origin_and_host():
+            self._send_json(403, {"error": "forbidden"})
+            return
+        path = self.path.split("?", 1)[0]
+        if path == "/":
+            html = DASHBOARD_HTML.read_text(encoding="utf-8").replace("{{TOKEN}}", self.state.token)
+            self._send_bytes(200, "text/html; charset=utf-8", html.encode("utf-8"))
+        elif path == "/api/status":
+            self._send_json(200, self.state.status())
+        else:
             self._send_json(404, {"error": "not found"})
 
-        def do_POST(self):
-            if not self._valid_origin_and_host():
-                self._send_json(403, {"error": "forbidden"})
-                return
-            path = self.path.split("?", 1)[0]
-
-            if path in ("/api/controls", "/api/stop") and not self._valid_token():
-                self._send_json(403, {"error": "invalid token"})
-                return
-
-            body = self._read_json_body()
-            if body is None:
-                return
-
-            if path == "/api/play":
-                if isinstance(body, dict) and "argv" not in body:
-                    melody_name = body.get("melody")
-                    raw_notes = body.get("notes")
-                    use_mic = body.get("use_mic", True)
-                    if not isinstance(use_mic, bool):
-                        self._send_json(400, {"error": "use_mic must be boolean"})
-                        return
-                    if melody_name is not None:
-                        if not isinstance(melody_name, str) or melody_name not in melodies:
-                            self._send_json(400, {"error": "unknown melody"})
-                            return
-                        note_tokens = list(melodies[melody_name])
-                    elif isinstance(raw_notes, str):
-                        note_tokens = raw_notes.split()
-                    elif isinstance(raw_notes, list) and all(isinstance(x, str) for x in raw_notes):
-                        note_tokens = raw_notes
-                    else:
-                        self._send_json(400, {"error": "expected melody or notes"})
-                        return
-                    if not note_tokens:
-                        self._send_json(400, {"error": "at least one note is required"})
-                        return
-                    try:
-                        pan = float(body.get("pan", 0.0))
-                        muffle = float(body.get("muffle", 0.0))
-                        ticks = int(body.get("ticks", 0))
-                    except (TypeError, ValueError):
-                        self._send_json(400, {"error": "invalid spatial parameter"})
-                        return
-                    argv = (["--mic"] if use_mic else []) + [
-                        f"--pan={pan:.4f}",
-                        f"--muffle={muffle:.4f}",
-                        f"--ticks={ticks}",
-                        "--",
-                        *note_tokens,
-                    ]
-                    timbre_req = body.get("timbre")
-                    wait_idle = False
-                else:
-                    argv = body.get("argv") if isinstance(body, dict) else body
-                    timbre_req = None
-                    wait_idle = True
-                if not isinstance(argv, list) or not all(isinstance(x, str) for x in argv):
-                    self._send_json(400, {"error": "expected list of strings"})
-                    return
-                try:
-                    request = parse_request(argv)
-                except (Exception, SystemExit) as e:
-                    self._send_json(400, {"error": repr(e)})
-                    return
-                request.wait_idle = wait_idle
-                request.timbre_override = timbre_req if timbre_req in audio.TIMBRES else None
-                with state_lock:
-                    activity["ts"] = time.monotonic()
-                    muted = controls["muted"]
-                if request.notes and not muted:
-                    if wait_idle:
-                        enqueue(request)
-                    else:
-                        threading.Thread(target=play_request, args=(request,), daemon=True).start()
-                self._send_json(200, {"ok": True, "muted": muted})
-                return
-
-            if path == "/api/controls":
-                if not isinstance(body, dict):
-                    self._send_json(400, {"error": "expected JSON object"})
-                    return
-                if "muted" in body and not isinstance(body["muted"], bool):
-                    self._send_json(400, {"error": "muted must be boolean"})
-                    return
-                if "keep_alive" in body and not isinstance(body["keep_alive"], bool):
-                    self._send_json(400, {"error": "keep_alive must be boolean"})
-                    return
-                if "gain_override" in body:
-                    go = body["gain_override"]
-                    if go is not None and (not isinstance(go, (int, float)) or isinstance(go, bool) or not math.isfinite(go) or go < 0.0 or go > 1.0):
-                        self._send_json(400, {"error": "gain_override must be null or in [0, 1]"})
-                        return
-                with state_lock:
-                    activity["ts"] = time.monotonic()
-                    if "muted" in body:
-                        controls["muted"] = body["muted"]
-                    if "keep_alive" in body:
-                        controls["keep_alive"] = body["keep_alive"]
-                    if "gain_override" in body:
-                        go = body["gain_override"]
-                        controls["gain_override"] = None if go is None else float(go)
-                    out = dict(controls)
-                self._send_json(200, {"controls": out})
-                return
-
-            if path == "/api/stop":
-                stop_event.set()
-                self._send_json(200, {"ok": True})
-                return
-
+    def do_POST(self):
+        if not self._valid_origin_and_host():
+            self._send_json(403, {"error": "forbidden"})
+            return
+        path = self.path.split("?", 1)[0]
+        if path in ("/api/controls", "/api/stop") and not self._valid_token():
+            self._send_json(403, {"error": "invalid token"})
+            return
+        body = self._read_json_body()
+        if body is None:
+            return
+        if path == "/api/play":
+            self._send_json(*self.state.play(body))
+        elif path == "/api/controls":
+            self._send_json(*self.state.update_controls(body))
+        elif path == "/api/stop":
+            self.state.stop_event.set()
+            self._send_json(200, {"ok": True})
+        else:
             self._send_json(404, {"error": "not found"})
 
+
+def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, ready_event=None, bound_port_out=None):
+    state = _Daemon(parse_request, resolve_spatial_fn, melodies)
     try:
-        server = _DaemonHTTPServer(("127.0.0.1", port), Handler)
+        server = _DaemonHTTPServer(("127.0.0.1", port), _Handler)
     except OSError:
         if args.notes:
             root_hz, gain, timbre = audio.resolve_mic(args)
-            audio.play_notes(root_hz, gain, args.notes, *resolve_spatial_fn(args), timbre=timbre,
-                             before_play=wait_for_idle)
+            placement = resolve_spatial_fn(args)
+            audio.play_notes(root_hz, gain, args.notes, *placement, timbre=timbre,
+                             before_play=haptics.with_taps(wait_for_idle, placement[2]))
         return 0
 
+    server.state = state
     server.timeout = 0.5
+    haptics.warm()
     if bound_port_out is not None:
         bound_port_out.append(server.server_port)
     if ready_event is not None:
         ready_event.set()
 
-    worker = threading.Thread(target=worker_loop, daemon=True)
+    worker = threading.Thread(target=state.worker_loop, daemon=True)
     worker.start()
 
     try:
         if args.notes:
-            enqueue(args)
-        while not stop_event.is_set():
+            state.enqueue(args)
+        while not state.stop_event.is_set():
             server.handle_request()
-            with state_lock:
-                idle_expired = (
-                    not controls["keep_alive"]
-                    and activity["pending"] == 0
-                    and (time.monotonic() - activity["ts"]) >= DAEMON_IDLE_S
-                )
-            if idle_expired:
+            if state.idle_expired():
                 break
     finally:
-        stop_event.set()
+        state.stop_event.set()
         server.server_close()
-        play_queue.put(None)
+        state.play_queue.put(None)
         worker.join(timeout=5.0)
-        mic.close()
+        state.mic.close()
 
     return 0

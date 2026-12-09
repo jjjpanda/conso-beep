@@ -1,5 +1,8 @@
-"""Wait for a pause in Windows keyboard and mouse input before playback."""
+import glob
+import os
+import select
 import sys
+import threading
 import time
 
 TYPING_IDLE_S = 2.5
@@ -37,7 +40,58 @@ def _windows_idle_seconds():
     return idle_seconds
 
 
-idle_seconds = _windows_idle_seconds() if sys.platform == "win32" else (lambda: None)
+def _evdev_idle_seconds():
+    paths = {os.path.realpath(p) for kind in ("kbd", "mouse") for p in glob.glob(f"/dev/input/by-*/*-event-{kind}")}
+    fds = []
+    for path in paths:
+        try:
+            fds.append(os.open(path, os.O_RDONLY | os.O_NONBLOCK))
+        except OSError:
+            pass
+    if not fds:
+        return lambda: None
+    last = [time.monotonic() - MAX_WAIT_S]
+
+    def watch():
+        while fds:
+            for fd in select.select(fds, [], [])[0]:
+                try:
+                    os.read(fd, 4096)
+                except OSError:
+                    fds.remove(fd)
+                    os.close(fd)
+            last[0] = time.monotonic()
+
+    threading.Thread(target=watch, daemon=True).start()
+    return lambda: time.monotonic() - last[0]
+
+
+def _linux_idle_seconds():
+    if os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        import x11
+
+        x11.idle_seconds()
+        return x11.idle_seconds
+    return _evdev_idle_seconds()
+
+
+def _platform_idle_seconds():
+    try:
+        if sys.platform == "win32":
+            return _windows_idle_seconds()
+        if sys.platform == "darwin":
+            import macos
+
+            macos.idle_seconds()
+            return macos.idle_seconds
+        if sys.platform.startswith("linux"):
+            return _linux_idle_seconds()
+    except (OSError, AttributeError):
+        pass
+    return lambda: None
+
+
+idle_seconds = _platform_idle_seconds()
 
 
 def wait_for_idle(cancelled=lambda: False, *, since=None):

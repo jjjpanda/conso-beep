@@ -64,3 +64,21 @@ class WaitForIdleTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "Windows input timing")
     def test_windows_reports_idle_time(self):
         self.assertGreaterEqual(typing_idle._windows_idle_seconds()(), 0.0)
+
+    def test_missing_native_library_disables_wait(self):
+        with mock.patch.object(typing_idle.sys, "platform", "darwin"), \
+                mock.patch("macos.idle_seconds", side_effect=OSError):
+            self.assertIsNone(typing_idle._platform_idle_seconds()())
+
+    def test_evdev_without_readable_devices(self):
+        with mock.patch.object(typing_idle.glob, "glob", return_value=[]):
+            self.assertIsNone(typing_idle._evdev_idle_seconds()())
+
+    def test_evdev_starts_idle(self):
+        with mock.patch.object(typing_idle.glob, "glob", return_value=["/dev/input/by-id/k-event-kbd"]), \
+                mock.patch.object(typing_idle.os, "open", return_value=99), \
+                mock.patch.object(typing_idle.os, "O_NONBLOCK", 0, create=True), \
+                mock.patch.object(typing_idle.threading, "Thread"):
+            idle = typing_idle._evdev_idle_seconds()()
+        self.assertGreaterEqual(idle, typing_idle.MAX_WAIT_S)
+        self.assertLess(idle, typing_idle.MAX_WAIT_S + 60)

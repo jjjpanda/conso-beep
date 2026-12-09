@@ -1,31 +1,4 @@
 #!/usr/bin/env python3
-"""Usage: beep.py [--root HZ|NOTE | --auto-key [SECONDS] | --avoid-speech [SECONDS] | --mic [SECONDS]] [--pan PAN] [--muffle MUFFLE] [--ticks N] [--verbose] [--sync] [--melody NAME | -- semitones,vol,ms ...]
-       beep.py --listen
-  semitones: signed offset from root (0 = root note), -48 to 48
-  vol:       0.0-1.0; 0 is a rest
-  ms:        time until the next note in milliseconds, 0-10000; notes ring past it
-
-  --root         Hz number (523.25) or note name (C5, F#4, Bb3). Default: 440 (A4). Max 20000.
-                 Folded by octaves into 450-900 Hz
-  --auto-key     record SECONDS (default 2) of mic audio, use detected key signature's root
-  --avoid-speech record SECONDS (default 1.5) of mic audio, use quietest region in 450-900 Hz as root
-  --mic          record SECONDS (default 2) of mic audio, auto-detect music vs talking
-                 (by key-detection confidence) and pick --auto-key or --avoid-speech behavior.
-                 Mic modes also scale volume to background loudness
-  --pan          stereo pan from -1.0 (left) to 1.0 (right); overrides Windows detection
-  --muffle       muffle amount from 0.0 (clear) to 1.0 (behind a wall); overrides Windows detection
-  --ticks        0-3 clicks before the melody (virtual-desktop distance); overrides Windows detection
-  --verbose      log resolved spatial settings to stderr
-  --sync         play audio synchronously in-process (with stderr logs) instead of via daemon
-  --melody       play a named melody from MELODIES (done, fail, tool-fail, permission, question, idle, auth, alert)
-  --listen       run the HTTP dashboard & rolling-buffer mic daemon on http://127.0.0.1:47392
-
-Mic recording is capped at 30 seconds. Without a mic mode, volume is 0.25.
-On Windows, playback waits for a pause in keyboard and mouse input.
-
-Note: positional notes must follow a `--` separator (negative offsets look like
-flags to argparse otherwise), e.g. beep.py --root 440 -- -3,0.7,90
-"""
 import argparse
 import json
 import math
@@ -128,7 +101,12 @@ class BeepArgumentParser(argparse.ArgumentParser):
 
 
 def build_arg_parser():
-    parser = BeepArgumentParser(prog="beep.py")
+    parser = BeepArgumentParser(
+        prog="beep.py",
+        epilog=f"Mic SECONDS is capped at {MAX_RECORD_SECONDS:g}: a fresh recording with --sync, "
+               "otherwise a lookback over audio the daemon already heard. "
+               "Notes must follow --, e.g. beep.py --root 440 -- -3,0.7,90",
+    )
     root_group = parser.add_mutually_exclusive_group(required=False)
     root_group.add_argument("--root", type=parse_root, default=None,
                             help="Hz number (523.25) or note name (C5, F#4, Bb3)")
@@ -145,11 +123,11 @@ def build_arg_parser():
                             help=f"record SECONDS (default {DEFAULT_MIC_SECONDS}) of mic audio, "
                                  "auto-detect music vs talking and use --auto-key or --avoid-speech behavior")
     parser.add_argument("--pan", type=parse_clamped_float(-1.0, 1.0, "--pan"), default=None,
-                        help="stereo pan from -1.0 (left) to 1.0 (right); overrides Windows detection")
+                        help="stereo pan from -1.0 (left) to 1.0 (right); overrides auto-detection")
     parser.add_argument("--muffle", type=parse_clamped_float(0.0, 1.0, "--muffle"), default=None,
-                        help="muffle amount from 0.0 (clear) to 1.0 (behind a wall); overrides Windows detection")
+                        help="muffle amount from 0.0 (clear) to 1.0 (behind a wall); overrides auto-detection")
     parser.add_argument("--ticks", type=int, choices=range(4), default=None,
-                        help="clicks before the melody (virtual-desktop distance); overrides Windows detection")
+                        help="clicks before the melody (virtual-desktop distance); overrides auto-detection")
     parser.add_argument("--verbose", action="store_true",
                         help="log resolved spatial settings to stderr")
     parser.add_argument("--sync", action="store_true",
@@ -255,10 +233,12 @@ def spawn_detached(beep_args: list[str]) -> None:
 def dispatch_play(args, placement, notes, port=DAEMON_PORT):
     if args.sync:
         import audio
+        import haptics
         from typing_idle import wait_for_idle
 
         root_hz, gain, timbre = audio.resolve_mic(args)
-        audio.play_notes(root_hz, gain, notes, *placement, timbre=timbre, before_play=wait_for_idle)
+        audio.play_notes(root_hz, gain, notes, *placement, timbre=timbre,
+                         before_play=haptics.with_taps(wait_for_idle, placement[2]))
         return
     argv = play_argv(args, placement, notes)
     if not send_to_daemon(argv, port=port):
