@@ -2,21 +2,21 @@ import json
 import os
 import subprocess
 
-import hostwin
+from . import hostwin
 
 STICKY_DESKTOP = 0xFFFFFFFF
 IPC_TIMEOUT_S = 0.18
 
 
-def detect(cwd):
+def detect(cwd, parents=None):
     if os.environ.get("WAYLAND_DISPLAY"):
         if os.environ.get("SWAYSOCK"):
-            return _sway(cwd)
+            return _sway(cwd, parents=parents)
         if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
-            return _hyprland(cwd)
+            return _hyprland(cwd, parents=parents)
         return (0.0, 0.0, 0, "unsupported wayland")
     if os.environ.get("DISPLAY"):
-        return _x11(cwd)
+        return _x11(cwd, parents=parents)
     return (0.0, 0.0, 0, "no display")
 
 
@@ -36,14 +36,14 @@ def _first(values):
     return values[0] if values else None
 
 
-def _x11(cwd):
-    import x11
+def _x11(cwd, parents=None):
+    from . import x11
 
     with x11.Display() as x:
         windows = [(w, _first(x.cardinals(w, "_NET_WM_PID")) or 0, x.text(w, "WM_CLASS").rstrip("\0").split("\0")[-1],
                     x.text(w, "_NET_WM_NAME") or x.text(w, "WM_NAME"))
                    for w in x.cardinals(x.root, "_NET_CLIENT_LIST")]
-        wid = hostwin.find_host(windows, cwd)
+        wid = hostwin.find_host(windows, cwd, parents=parents)
         if wid is None:
             return (0.0, 0.0, 0, "no window")
         monitors = x.monitors()
@@ -77,9 +77,9 @@ def sway_delta(workspace, focused, visible):
     return (num - current, False) if num >= 0 and current >= 0 else (None, False)
 
 
-def _sway(cwd):
+def _sway(cwd, parents=None):
     views = list(sway_views(_ipc("swaymsg", "-r", "-t", "get_tree")))
-    wid = hostwin.find_host([v[:4] for v in views], cwd)
+    wid = hostwin.find_host([v[:4] for v in views], cwd, parents=parents)
     if wid is None:
         return (0.0, 0.0, 0, "no window")
     *_, output, workspace = next(v for v in views if v[0] == wid)
@@ -92,10 +92,10 @@ def _sway(cwd):
     return hostwin.place(monitors, output, *sway_delta(workspace, focused, visible))
 
 
-def _hyprland(cwd):
+def _hyprland(cwd, parents=None):
     clients = [c for c in _ipc("hyprctl", "-j", "clients") if c.get("mapped", True)]
     wid = hostwin.find_host([(c["address"], c.get("pid", 0), c.get("class", ""), c.get("title", ""))
-                             for c in clients], cwd)
+                             for c in clients], cwd, parents=parents)
     if wid is None:
         return (0.0, 0.0, 0, "no window")
     client = next(c for c in clients if c["address"] == wid)

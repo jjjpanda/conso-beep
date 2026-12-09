@@ -4,7 +4,7 @@ import sys
 import threading
 import time
 
-from audio import CLICK_GAP_MS, TICK_MS
+from .audio import CLICK_GAP_MS, TICK_MS
 
 IOKIT = "/System/Library/Frameworks/IOKit.framework/IOKit"
 MULTITOUCH = "/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport"
@@ -36,8 +36,8 @@ def _load_actuator():
 
 
 def _open_actuator():
-    import macos
-    from hostwin import bind
+    from . import macos
+    from .hostwin import bind
 
     u32, vp = ctypes.c_uint32, ctypes.c_void_p
     io, mt = ctypes.CDLL(IOKIT), ctypes.CDLL(MULTITOUCH)

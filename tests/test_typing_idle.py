@@ -6,8 +6,8 @@ import sys
 import unittest
 from unittest import mock
 
-import typing_idle
-from typing_idle import required_pause, wait_for_idle
+from conso_beep import typing_idle
+from conso_beep.typing_idle import required_pause, wait_for_idle
 
 
 class WaitForIdleTest(unittest.TestCase):
@@ -18,8 +18,8 @@ class WaitForIdleTest(unittest.TestCase):
             clock[0] += seconds
 
         with mock.patch.object(typing_idle, "idle_seconds", side_effect=lambda: idle(clock[0])), \
-                mock.patch("typing_idle.time.monotonic", side_effect=lambda: clock[0]), \
-                mock.patch("typing_idle.time.sleep", side_effect=sleep):
+                mock.patch("conso_beep.typing_idle.time.monotonic", side_effect=lambda: clock[0]), \
+                mock.patch("conso_beep.typing_idle.time.sleep", side_effect=sleep):
             return wait_for_idle(cancelled, since=since), clock[0]
 
     def test_requires_more_than_2_5_seconds(self):
@@ -71,13 +71,13 @@ class WaitForIdleTest(unittest.TestCase):
 
     def test_missing_native_library_disables_wait(self):
         with mock.patch.object(typing_idle.sys, "platform", "darwin"), \
-                mock.patch("macos.idle_seconds", side_effect=OSError):
+                mock.patch("conso_beep.macos.idle_seconds", side_effect=OSError):
             self.assertIsNone(typing_idle._platform_idle_seconds()())
 
     def linux_idle_source(self, env):
         with mock.patch.object(typing_idle.sys, "platform", "linux"), \
                 mock.patch.dict(typing_idle.os.environ, env, clear=True), \
-                mock.patch("x11.idle_seconds", return_value=1.0) as x11_idle, \
+                mock.patch("conso_beep.x11.idle_seconds", return_value=1.0) as x11_idle, \
                 mock.patch.object(typing_idle, "_evdev_idle_seconds", return_value="evdev") as evdev:
             return typing_idle._platform_idle_seconds(), x11_idle, evdev
 
@@ -96,7 +96,7 @@ class WaitForIdleTest(unittest.TestCase):
     def test_linux_x11_without_libxss_disables_wait(self):
         with mock.patch.object(typing_idle.sys, "platform", "linux"), \
                 mock.patch.dict(typing_idle.os.environ, {"DISPLAY": ":0"}, clear=True), \
-                mock.patch("x11._screensaver", side_effect=OSError("libXss.so.1")), \
+                mock.patch("conso_beep.x11._screensaver", side_effect=OSError("libXss.so.1")), \
                 mock.patch.object(typing_idle, "_evdev_idle_seconds") as evdev:
             self.assertIsNone(typing_idle._platform_idle_seconds()())
         evdev.assert_not_called()

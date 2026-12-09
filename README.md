@@ -7,14 +7,14 @@ Ambient-aware audio tones and live mic dashboard. Run `python beep.py --help` fo
 Python 3.10+.
 
 ```bash
-pip install sounddevice numpy
+pip install -e .
 ```
 
 X11 needs `libXss.so.1` for typing pauses and `libXinerama.so.1` for panning.
 
 ## How it works
 
-- Requests go to the daemon on `http://127.0.0.1:47392`, started on demand (`--listen`).
+- Requests go to the daemon on `http://127.0.0.1:47392` (`--port` or `CONSO_BEEP_PORT`), started on demand (`--listen`).
 - It exits after 10 idle minutes, unless `Keep Alive`.
 - `--sync` plays in-process.
 - `--melody NAME` plays a built-in tone.
@@ -34,7 +34,8 @@ X11 needs `libXss.so.1` for typing pauses and `libXinerama.so.1` for panning.
 ## CLI
 
 ```bash
-python beep.py --root C5 -- 0,0.4,55 4,0.5,55 7,0.55,80
+conso-beep --root C5 -- 0,0.4,55 4,0.5,55 7,0.55,80
+python -m conso_beep --mic --melody done
 python -S beep.py --mic --melody done
 ```
 

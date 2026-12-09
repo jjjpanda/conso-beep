@@ -12,10 +12,10 @@ import time
 
 import sounddevice as sd
 
-import audio
-import haptics
-import hostwin
-from typing_idle import TYPING_IDLE_S, idle_seconds, wait_for_idle
+from . import audio
+from . import haptics
+from . import hostwin
+from .typing_idle import TYPING_IDLE_S, idle_seconds, wait_for_idle
 
 DAEMON_PORT = 47392
 DAEMON_IDLE_S = 600

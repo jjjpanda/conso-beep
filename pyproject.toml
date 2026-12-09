@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "conso-beep"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["numpy", "sounddevice"]
+
+[project.scripts]
+conso-beep = "conso_beep.beep:main"
+
+[tool.setuptools.packages.find]
+include = ["conso_beep"]
+
+[tool.setuptools.package-data]
+conso_beep = ["dashboard.html"]

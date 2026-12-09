@@ -1,15 +1,15 @@
-import hostwin
-import macos
+from . import hostwin
+from . import macos
 
 MIN_WINDOW_PX = 50
 TAB_SPREAD = 0.4
 BACKGROUND_MUFFLE = 0.70
 
 
-def detect(cwd):
+def detect(cwd, parents=None):
     windows = [w for w in macos.window_list() if _is_app_window(w)]
     wid = hostwin.find_host([(w["kCGWindowNumber"], w.get("kCGWindowOwnerPID", 0), w.get("kCGWindowOwnerName", ""),
-                              w.get("kCGWindowName", "")) for w in windows], cwd)
+                              w.get("kCGWindowName", "")) for w in windows], cwd, parents=parents)
     if wid is None:
         return (0.0, 0.0, 0, "no window")
     window = next(w for w in windows if w["kCGWindowNumber"] == wid)

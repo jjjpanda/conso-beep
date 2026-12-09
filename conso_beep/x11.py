@@ -2,7 +2,7 @@ import ctypes
 import functools
 import threading
 
-from hostwin import bind
+from .hostwin import bind
 
 ANY_PROPERTY_TYPE = 0
 IS_VIEWABLE = 2

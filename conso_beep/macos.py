@@ -2,7 +2,7 @@ import ctypes
 import functools
 import plistlib
 
-from hostwin import bind
+from .hostwin import bind
 
 FRAMEWORK = "/System/Library/Frameworks/{0}.framework/{0}"
 PRIVATE_FRAMEWORK = "/System/Library/PrivateFrameworks/{0}.framework/{0}"

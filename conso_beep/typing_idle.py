@@ -95,7 +95,7 @@ def _evdev_idle_seconds():
 
 def _linux_idle_seconds():
     if os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
-        import x11
+        from . import x11
 
         x11.idle_seconds()
         return x11.idle_seconds
@@ -107,7 +107,7 @@ def _platform_idle_seconds():
         if sys.platform == "win32":
             return _windows_idle_seconds()
         if sys.platform == "darwin":
-            import macos
+            from . import macos
 
             macos.idle_seconds()
             return macos.idle_seconds

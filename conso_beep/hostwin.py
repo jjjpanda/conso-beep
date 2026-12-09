@@ -2,8 +2,7 @@ import os
 import subprocess
 import sys
 
-import spatial
-from spatial import compute_monitor_pan, pick_best_window, resolve_spatial_values
+from .spatial import compute_monitor_pan, pick_best_window, resolve_spatial_values
 
 PS_TIMEOUT_S = 0.3
 TERMINAL_APPS = {
@@ -24,7 +23,9 @@ def bind(lib, name, restype, *argtypes):
 
 def parent_map():
     if sys.platform == "win32":
-        return {pid: ppid for pid, (ppid, _exe) in spatial._snapshot_processes().items()}
+        from . import spatial_win
+
+        return spatial_win.parents_from(spatial_win.snapshot_processes())
     try:
         out = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True,
                              timeout=PS_TIMEOUT_S).stdout
@@ -34,10 +35,8 @@ def parent_map():
     return {int(p[0]): int(p[1]) for p in pairs if len(p) == 2}
 
 
-def lineage(pid):
-    if sys.platform == "win32":
-        return [p for p, _exe in spatial._ancestor_chain(pid, spatial._snapshot_processes())]
-    return ancestor_chain(pid, parent_map())
+def lineage(pid, parents=None):
+    return ancestor_chain(pid, parent_map() if parents is None else parents)
 
 
 def _alive(line, i, parents):
@@ -60,17 +59,17 @@ def anchors(lines):
 
 def ancestor_chain(pid, parents):
     chain = []
-    while pid > 1 and pid not in chain:
+    while pid > 1 and pid in parents and pid not in chain:
         chain.append(pid)
-        pid = parents.get(pid, 0)
+        pid = parents[pid]
     return chain
 
 
-def find_host(windows, cwd, pid=None):
+def find_host(windows, cwd, pid=None, parents=None):
     by_pid = {}
     for wid, wpid, _app, title in windows:
         by_pid.setdefault(wpid, []).append((wid, title))
-    for ancestor in ancestor_chain(os.getpid() if pid is None else pid, parent_map()):
+    for ancestor in ancestor_chain(os.getpid() if pid is None else pid, parent_map() if parents is None else parents):
         if ancestor in by_pid:
             wid = pick_best_window(by_pid[ancestor], cwd)
             if wid is not None:

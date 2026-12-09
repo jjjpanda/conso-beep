@@ -18,14 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import audio
-import beep
-import daemon
-import haptics
-import hostwin
-import spatial
-import spatial_linux
-import spatial_mac
+from conso_beep import audio, beep, daemon, haptics, hostwin, spatial, spatial_linux, spatial_mac
 
 
 class BeepCliTest(unittest.TestCase):
@@ -37,8 +30,8 @@ class BeepCliTest(unittest.TestCase):
 
     def test_permission_hints_only_when_verbose(self):
         with mock.patch.object(sys, "platform", "darwin"), \
-                mock.patch("spatial.detect_spatial", return_value=(0.0, 0.0, 0, "x")), \
-                mock.patch("macos.missing_permissions", return_value=["Accessibility"]):
+                mock.patch("conso_beep.spatial.detect_spatial", return_value=(0.0, 0.0, 0, "x")), \
+                mock.patch("conso_beep.macos.missing_permissions", return_value=["Accessibility"]):
             for verbose in (False, True):
                 err = io.StringIO()
                 with contextlib.redirect_stderr(err):
@@ -728,10 +721,10 @@ class DispatchPlayTest(unittest.TestCase):
         for flags, waits in (([], 0), (["--wait-idle"], 1)):
             with self.subTest(flags=flags):
                 args = beep.build_arg_parser().parse_args(["--sync", "--root", "440", *flags, "--", "0,0.8,50"])
-                with mock.patch("typing_idle.wait_for_idle", return_value=True) as wait, \
+                with mock.patch("conso_beep.typing_idle.wait_for_idle", return_value=True) as wait, \
                         mock.patch.object(audio, "resolve_mic", return_value=(440, 0.25, "sine")), \
                         mock.patch.object(audio, "play_notes") as play, \
-                        mock.patch("haptics.tap") as tap:
+                        mock.patch("conso_beep.haptics.tap") as tap:
                     beep.dispatch_play(args, (0, 0, 2), args.notes)
                     self.assertTrue(play.call_args.kwargs["before_play"]())
                 self.assertEqual(wait.call_count, waits)
@@ -769,6 +762,46 @@ class DispatchPlayTest(unittest.TestCase):
             beep.dispatch_play(args, placement, args.notes)
         spawn.assert_not_called()
 
+    def test_port_flag_and_env_validation_and_forwarding(self):
+        parser = beep.build_arg_parser()
+        for bad in ("0", "65536", "abc"):
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as ctx:
+                    parser.parse_args(["--port", bad, "--", "0,0.8,50"])
+            self.assertEqual(ctx.exception.code, 1)
+            with mock.patch.dict("os.environ", {"CONSO_BEEP_PORT": bad}), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as ctx:
+                    beep.main(["--", "0,0.8,50"])
+            self.assertEqual(ctx.exception.code, 1)
+
+        with mock.patch.dict("os.environ", {"CONSO_BEEP_PORT": "51000"}):
+            self.assertEqual(beep.resolve_port(parser.parse_args(["--", "0,0.8,50"]), parser), 51000)
+            self.assertEqual(beep.resolve_port(parser.parse_args(["--port", "52000", "--", "0,0.8,50"]), parser), 52000)
+
+        args = parser.parse_args(["--root", "440", "--", "0,0.8,50"])
+        placement = (0.0, 0.0, 0)
+        self.enterContext(mock.patch.object(beep, "lineage", return_value=[42]))
+        expected = beep.play_argv(args, placement, args.notes)
+        with mock.patch.object(beep, "http_post_json", return_value=(None, None)) as post, \
+                mock.patch.object(beep, "spawn_detached") as spawn:
+            beep.dispatch_play(args, placement, args.notes, port=51234)
+        self.assertEqual(post.call_args.kwargs["port"], 51234)
+        spawn.assert_called_once_with(["--listen", "--port=51234", *expected])
+
+        with mock.patch.object(daemon, "serve", return_value=0) as serve:
+            self.assertEqual(beep.main(["--listen", "--port", "51234"]), 0)
+        self.assertEqual(serve.call_args.kwargs["port"], 51234)
+
+    def test_main_scans_process_table_once_for_spatial_and_lineage(self):
+        with mock.patch.object(hostwin, "parent_map", return_value={77: 10}) as parent_map, \
+                mock.patch.object(spatial, "detect_spatial", return_value=(0.0, 0.0, 0, "ok")) as detect, \
+                mock.patch.object(beep, "dispatch_play") as dispatch:
+            self.assertEqual(beep.main(["--", "0,0.8,50"]), 0)
+        parent_map.assert_called_once_with()
+        self.assertEqual(detect.call_args.kwargs["parents"], {77: 10})
+        self.assertEqual(dispatch.call_args.kwargs["parents"], {77: 10})
+
 
 class SpatialTest(unittest.TestCase):
     def test_compute_monitor_pan_layouts(self):
@@ -801,6 +834,7 @@ SIDE_BY_SIDE = [("L", 0, 0, 1920, 1080), ("R", 1920, 0, 3840, 1080)]
 class HostWindowTest(unittest.TestCase):
     def test_ancestor_chain_stops_at_init_and_loops(self):
         self.assertEqual(hostwin.ancestor_chain(40, {40: 30, 30: 20, 20: 1}), [40, 30, 20])
+        self.assertEqual(hostwin.ancestor_chain(40, {40: 30, 30: 20}), [40, 30])
         self.assertEqual(hostwin.ancestor_chain(5, {5: 6, 6: 5}), [5, 6])
 
     def test_anchor_skips_dead_and_reused_pids(self):
@@ -873,11 +907,11 @@ class MacBackendTest(unittest.TestCase):
         window = {"kCGWindowNumber": 8, "kCGWindowOwnerPID": 30, "kCGWindowOwnerName": "Terminal",
                   "kCGWindowLayer": 0, "kCGWindowBounds": {"X": 2000, "Y": 10, "Width": 800, "Height": 600}}
         tiny = dict(window, kCGWindowNumber=9, kCGWindowBounds={"X": 0, "Y": 0, "Width": 10, "Height": 10})
-        with mock.patch("macos.window_list", return_value=[tiny, window]), \
-                mock.patch("macos.displays", return_value=SIDE_BY_SIDE), \
-                mock.patch("macos.managed_spaces", return_value=self.SPACES), \
-                mock.patch("macos.window_spaces", return_value=[4]) as spaces, \
-                mock.patch("macos.tab_groups", return_value=[]), \
+        with mock.patch("conso_beep.macos.window_list", return_value=[tiny, window]), \
+                mock.patch("conso_beep.macos.displays", return_value=SIDE_BY_SIDE), \
+                mock.patch("conso_beep.macos.managed_spaces", return_value=self.SPACES), \
+                mock.patch("conso_beep.macos.window_spaces", return_value=[4]) as spaces, \
+                mock.patch("conso_beep.macos.tab_groups", return_value=[]), \
                 mock.patch.object(hostwin, "parent_map", return_value={}):
             self.assertEqual(spatial_mac.detect("/x"), (1.0, 0.70, 1, "desktop +1"))
         spaces.assert_called_once_with(8)
@@ -891,11 +925,11 @@ class MacBackendTest(unittest.TestCase):
         groups = mock.Mock(return_value=[["other"], titles])
 
         def detect(cwd, front_space=3):
-            with mock.patch("macos.window_list", return_value=tabs), \
-                    mock.patch("macos.displays", return_value=SIDE_BY_SIDE), \
-                    mock.patch("macos.managed_spaces", return_value=self.SPACES), \
-                    mock.patch("macos.window_spaces", side_effect=lambda wid: [front_space] if wid == 20 and front_space else []), \
-                    mock.patch("macos.tab_groups", groups), \
+            with mock.patch("conso_beep.macos.window_list", return_value=tabs), \
+                    mock.patch("conso_beep.macos.displays", return_value=SIDE_BY_SIDE), \
+                    mock.patch("conso_beep.macos.managed_spaces", return_value=self.SPACES), \
+                    mock.patch("conso_beep.macos.window_spaces", side_effect=lambda wid: [front_space] if wid == 20 and front_space else []), \
+                    mock.patch("conso_beep.macos.tab_groups", groups), \
                     mock.patch.object(hostwin, "parent_map", return_value={}), \
                     mock.patch.dict("os.environ", {"TERM_PROGRAM": "vscode"}):
                 return spatial_mac.detect(cwd)
@@ -992,7 +1026,7 @@ class LinuxBackendTest(unittest.TestCase):
                 return SIDE_BY_SIDE
 
         with mock.patch.dict("os.environ", {"WAYLAND_DISPLAY": "", "DISPLAY": ":0"}), \
-                mock.patch("x11.Display", FakeDisplay), \
+                mock.patch("conso_beep.x11.Display", FakeDisplay), \
                 mock.patch.object(hostwin, "parent_map", return_value={}):
             self.assertEqual(spatial_linux.detect("/work/foo"), (-1.0, 0.70, 1, "desktop -1"))
             FakeDisplay.mapped = True
