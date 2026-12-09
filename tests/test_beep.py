@@ -35,6 +35,13 @@ class BeepCliTest(unittest.TestCase):
         self.assertAlmostEqual(beep.parse_root("Bb3"), 233.08188, places=4)
         self.assertEqual(beep.parse_root("500"), 500.0)
 
+    def test_volume_flag(self):
+        args = beep.build_arg_parser().parse_args(["--volume", "0.8", "--", "0,1,50"])
+        self.assertIn("--volume=0.8", beep.play_argv(args, (0.0, 0.0, 0), args.notes))
+        self.assertEqual(audio.resolve_mic(args)[1], 0.8)
+        self.assertEqual(daemon._Daemon.current_gain(mock.Mock(state_lock=threading.Lock(),
+                                                               controls={"gain_override": None}), args), 0.8)
+
     def test_parse_positive_float_validation(self):
         parser = beep.build_arg_parser()
         for bad in ("0", "-1", "31", "nan", "inf"):
@@ -782,9 +789,39 @@ class MacBackendTest(unittest.TestCase):
                 mock.patch("macos.displays", return_value=SIDE_BY_SIDE), \
                 mock.patch("macos.managed_spaces", return_value=self.SPACES), \
                 mock.patch("macos.window_spaces", return_value=[4]) as spaces, \
+                mock.patch("macos.tab_groups", return_value=[]), \
+                mock.patch("macos.missing_permissions", return_value=[]), \
                 mock.patch.object(hostwin, "parent_map", return_value={}):
             self.assertEqual(spatial_mac.detect("/x"), (1.0, 0.70, 1, "desktop +1"))
         spaces.assert_called_once_with(8)
+
+    def test_detect_merged_tabs(self):
+        titles = ["notes", "fode", "marketing", "discovery"]
+        tabs = [{"kCGWindowNumber": 20 + i, "kCGWindowOwnerPID": 30, "kCGWindowOwnerName": "Cursor",
+                 "kCGWindowName": t, "kCGWindowLayer": 0,
+                 "kCGWindowBounds": {"X": 2000, "Y": 0, "Width": 900, "Height": 700}} for i, t in enumerate(titles)]
+        tabs[0].update(kCGWindowIsOnscreen=True, kCGWindowBounds={"X": 100, "Y": 100, "Width": 800, "Height": 600})
+        groups = mock.Mock(return_value=[["other"], titles])
+
+        def detect(cwd, front_space=3):
+            with mock.patch("macos.window_list", return_value=tabs), \
+                    mock.patch("macos.displays", return_value=SIDE_BY_SIDE), \
+                    mock.patch("macos.managed_spaces", return_value=self.SPACES), \
+                    mock.patch("macos.window_spaces", side_effect=lambda wid: [front_space] if wid == 20 else []), \
+                    mock.patch("macos.tab_groups", groups), \
+                    mock.patch("macos.missing_permissions", return_value=[]), \
+                    mock.patch.object(hostwin, "parent_map", return_value={}), \
+                    mock.patch.dict("os.environ", {"TERM_PROGRAM": "vscode"}):
+                return spatial_mac.detect(cwd)
+
+        self.assertEqual(detect("/w/notes"), (-1.0, 0.0, 0, "monitor 1/2, tab 1/4 [notes]"))
+        for i, (title, pan) in enumerate(zip(titles[1:], (-0.7333, -0.4667, -0.2)), 2):
+            p, muffle, ticks, label = detect(f"/w/{title}")
+            self.assertAlmostEqual(p, pan, places=3)
+            self.assertEqual((muffle, ticks, label), (0.70, 1, f"background tab, tab {i}/4 [{title}]"))
+        self.assertEqual(detect("/w/fode", front_space=9), (1.0, 0.85, 2, "desktop +2 [fode]"))
+        groups.side_effect = OSError
+        self.assertEqual(detect("/w/notes"), (-0.6, 0.0, 0, "monitor 1/2 [notes]"))
 
 
 class LinuxBackendTest(unittest.TestCase):

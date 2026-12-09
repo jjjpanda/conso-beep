@@ -12,6 +12,8 @@ WINDOW_LIST_ALL_EXCEPT_DESKTOP = 16
 COMBINED_SESSION = 0
 ANY_INPUT_EVENT = 0xFFFFFFFF
 MAX_DISPLAYS = 16
+UTF8 = 0x08000100
+AX_TIMEOUT_S = 0.25
 
 _vp = ctypes.c_void_p
 _u32 = ctypes.c_uint32
@@ -30,6 +32,9 @@ def cf():
     bind(lib, "CFPropertyListCreateWithData", _vp, _vp, _vp, ctypes.c_ulong, _vp, _vp)
     bind(lib, "CFPropertyListCreateData", _vp, _vp, _vp, ctypes.c_long, ctypes.c_ulong, _vp)
     bind(lib, "CFRelease", None, _vp)
+    bind(lib, "CFStringCreateWithCString", _vp, _vp, ctypes.c_char_p, _u32)
+    bind(lib, "CFArrayGetCount", ctypes.c_long, _vp)
+    bind(lib, "CFArrayGetValueAtIndex", _vp, _vp, ctypes.c_long)
     return lib
 
 
@@ -40,6 +45,16 @@ def cg():
     bind(lib, "CGGetActiveDisplayList", ctypes.c_int32, _u32, ctypes.POINTER(_u32), ctypes.POINTER(_u32))
     bind(lib, "CGDisplayBounds", _CGRect, _u32)
     bind(lib, "CGEventSourceSecondsSinceLastEventType", ctypes.c_double, ctypes.c_int32, _u32)
+    return lib
+
+
+@functools.cache
+def ax():
+    lib = ctypes.CDLL(FRAMEWORK.format("ApplicationServices"))
+    bind(lib, "AXIsProcessTrusted", ctypes.c_bool)
+    bind(lib, "AXUIElementCreateApplication", _vp, ctypes.c_int32)
+    bind(lib, "AXUIElementSetMessagingTimeout", ctypes.c_int32, _vp, ctypes.c_float)
+    bind(lib, "AXUIElementCopyAttributeValue", ctypes.c_int32, _vp, _vp, ctypes.POINTER(_vp))
     return lib
 
 
@@ -108,3 +123,66 @@ def window_spaces(wid):
 
 def idle_seconds():
     return cg().CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION, ANY_INPUT_EVENT)
+
+
+def missing_permissions():
+    missing = []
+    preflight = getattr(cg(), "CGPreflightScreenCaptureAccess", None)
+    if preflight is not None:
+        preflight.restype = ctypes.c_bool
+        if not preflight():
+            missing.append("Screen Recording")
+    if not ax().AXIsProcessTrusted():
+        missing.append("Accessibility")
+    return missing
+
+
+def _copy_attr(elem, name):
+    if not elem:
+        return None
+    key = cf().CFStringCreateWithCString(None, name.encode(), UTF8)
+    out = _vp()
+    try:
+        return out.value if ax().AXUIElementCopyAttributeValue(elem, key, ctypes.byref(out)) == 0 else None
+    finally:
+        cf().CFRelease(key)
+
+
+def _items(array):
+    return [cf().CFArrayGetValueAtIndex(array, i) for i in range(cf().CFArrayGetCount(array))] if array else []
+
+
+def tab_groups(pid):
+    if not ax().AXIsProcessTrusted():
+        return []
+    refs = []
+
+    def owned(elem, name):
+        ref = _copy_attr(elem, name)
+        if ref:
+            refs.append(ref)
+        return ref
+
+    def value(elem, name):
+        return from_cf(_copy_attr(elem, name))
+
+    app = ax().AXUIElementCreateApplication(pid)
+    if not app:
+        return []
+    refs.append(app)
+    try:
+        ax().AXUIElementSetMessagingTimeout(app, AX_TIMEOUT_S)
+        groups = []
+        for window in _items(owned(app, "AXWindows")):
+            bar = owned(owned(window, "AXCloseButton"), "AXParent")
+            group = next((c for c in _items(owned(bar, "AXChildren")) if value(c, "AXRole") == "AXTabGroup"), None)
+            tabs = [value(t, "AXTitle") for t in _items(owned(group, "AXChildren"))
+                    if value(t, "AXSubrole") == "AXTabButton"]
+            if tabs and tabs not in groups:
+                groups.append(tabs)
+        return groups
+    except Exception:
+        return []
+    finally:
+        for ref in refs:
+            cf().CFRelease(ref)

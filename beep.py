@@ -105,7 +105,7 @@ def build_arg_parser():
     parser = BeepArgumentParser(
         prog="beep.py",
         epilog=f"Mic SECONDS is capped at {MAX_RECORD_SECONDS:g}: a fresh recording with --sync, "
-               "otherwise a lookback over audio the daemon already heard. Without a mic mode, volume is 0.25. "
+               "otherwise a lookback over audio the daemon already heard. Without a mic mode or --volume, volume is 0.25. "
                "Notes must follow --, e.g. beep.py --root 440 -- -3,0.7,90",
     )
     root_group = parser.add_mutually_exclusive_group(required=False)
@@ -130,6 +130,8 @@ def build_arg_parser():
                         help="muffle amount from 0.0 (clear) to 1.0 (behind a wall); overrides auto-detection")
     parser.add_argument("--ticks", type=int, choices=range(4), default=None,
                         help="clicks before the melody (virtual-desktop distance); overrides auto-detection")
+    parser.add_argument("--volume", type=parse_clamped_float(0.0, 1.0, "--volume"), default=None,
+                        help="volume from 0.0 to 1.0; overrides the default and mic-derived volume")
     parser.add_argument("--verbose", action="store_true",
                         help="log resolved spatial settings to stderr")
     parser.add_argument("--sync", action="store_true",
@@ -224,7 +226,8 @@ def lineage():
 
 def play_argv(args, placement, notes):
     pan, muffle, ticks = placement
-    return [*build_root_flags(args), f"--pan={pan:.4f}", f"--muffle={muffle:.4f}", f"--ticks={ticks}",
+    volume = [] if args.volume is None else [f"--volume={args.volume:g}"]
+    return [*build_root_flags(args), *volume, f"--pan={pan:.4f}", f"--muffle={muffle:.4f}", f"--ticks={ticks}",
             f"--lineage={','.join(map(str, lineage()))}",
             "--", *(f"{s:g},{v:g},{ms:g}" for s, v, ms in notes)]
 

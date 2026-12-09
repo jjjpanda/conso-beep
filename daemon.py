@@ -85,6 +85,8 @@ class _Daemon:
             override = self.controls["gain_override"]
         if override is not None:
             return override
+        if getattr(request, "volume", None) is not None:
+            return request.volume
         seconds = next((s for s in (request.auto_key, request.avoid_speech, request.mic) if s is not None), None)
         if seconds is not None:
             return self.mic.recent_gain(seconds)

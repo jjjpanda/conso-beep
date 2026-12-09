@@ -343,6 +343,8 @@ def resolve_mic(args, source=record_audio, gain_override=None, timbre_override=N
         root_hz, desc = (args.root, "--root") if args.root is not None else (DEFAULT_ROOT_HZ, "default")
         gain, timbre = DEFAULT_GAIN, DEFAULT_TIMBRE
 
+    if getattr(args, "volume", None) is not None:
+        gain, desc = args.volume, f"{desc}, --volume"
     if gain_override is not None:
         gain = max(0.0, min(1.0, float(gain_override)))
         desc = f"{desc}, override"
