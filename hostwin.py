@@ -1,6 +1,8 @@
 import os
 import subprocess
+import sys
 
+import spatial
 from spatial import compute_monitor_pan, pick_best_window, resolve_spatial_values
 
 PS_TIMEOUT_S = 0.3
@@ -21,6 +23,8 @@ def bind(lib, name, restype, *argtypes):
 
 
 def parent_map():
+    if sys.platform == "win32":
+        return {pid: ppid for pid, (ppid, _exe) in spatial._snapshot_processes().items()}
     try:
         out = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True,
                              timeout=PS_TIMEOUT_S).stdout
@@ -28,6 +32,30 @@ def parent_map():
         return {}
     pairs = (line.split() for line in out.splitlines())
     return {int(p[0]): int(p[1]) for p in pairs if len(p) == 2}
+
+
+def lineage(pid):
+    if sys.platform == "win32":
+        return [p for p, _exe in spatial._ancestor_chain(pid, spatial._snapshot_processes())]
+    return ancestor_chain(pid, parent_map())
+
+
+def _alive(line, i, parents):
+    pid = line[i]
+    if parents is not None:
+        return pid in parents and (i + 1 == len(line) or parents[pid] == line[i + 1])
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
+def anchors(lines):
+    parents = parent_map() if sys.platform == "win32" else None
+    return [next((pid for i, pid in enumerate(line) if _alive(line, i, parents)), None) for line in lines]
 
 
 def ancestor_chain(pid, parents):

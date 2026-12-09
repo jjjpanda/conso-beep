@@ -14,6 +14,7 @@ import sounddevice as sd
 
 import audio
 import haptics
+import hostwin
 from typing_idle import TYPING_IDLE_S, idle_seconds, wait_for_idle
 
 DAEMON_PORT = 47392
@@ -44,10 +45,22 @@ class _Daemon:
         self.stop_event = threading.Event()
         self.mic = audio.MicRing()
         self.play_queue: queue.Queue = queue.Queue()
+        self.waiting = []
+
+    def supersede(self, request):
+        held = [older for older in self.waiting if not older.started]
+        for older, anchor in zip(held, hostwin.anchors([older.lineage for older in held])):
+            if anchor is not None and anchor in request.lineage:
+                older.superseded = True
+                request.queued_at = min(request.queued_at, older.queued_at)
 
     def enqueue(self, request):
+        request.superseded = False
+        request.started = False
         with self.state_lock:
             request.queued_at = time.monotonic()
+            self.supersede(request)
+            self.waiting.append(request)
             self.activity["ts"] = request.queued_at
             self.activity["pending"] += 1
             self.play_queue.put(request)
@@ -57,8 +70,13 @@ class _Daemon:
             return self.stop_event.is_set() or self.controls["muted"]
 
     def ready_to_play(self, request):
-        if request.wait_idle and not wait_for_idle(self.cancelled, since=request.queued_at):
+        if request.wait_idle and not wait_for_idle(lambda: self.cancelled() or request.superseded,
+                                                   since=request.queued_at):
             return False
+        with self.state_lock:
+            if getattr(request, "superseded", False):
+                return False
+            request.started = True
         self.mic.mute_playback()
         return True
 
@@ -111,6 +129,7 @@ class _Daemon:
                 self.play_request(request)
             finally:
                 with self.state_lock:
+                    self.waiting.remove(request)
                     self.activity["pending"] -= 1
                     self.activity["ts"] = time.monotonic()
 
@@ -358,6 +377,7 @@ def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, r
 
     try:
         if args.notes:
+            args.wait_idle = True
             state.enqueue(args)
         while not state.stop_event.is_set():
             server.handle_request()

@@ -31,19 +31,19 @@ class WaitForIdleTest(unittest.TestCase):
     def test_new_input_restarts_wait(self):
         ok, now = self.run_wait(lambda t: t if t < 1.0 else t - 1.0)
         self.assertTrue(ok)
-        self.assertGreater(now, 3.5)
+        self.assertGreater(now, 1.9)
 
     def test_pause_shrinks_with_request_age_and_has_a_floor(self):
-        for age, pause in ((0, 2.5), (4.99, 2.5), (5, 1.25), (10, 0.625),
-                           (20, 0.15625), (25, 0.078125), (30, 0.05), (600, 0.05)):
+        for age, pause in ((0, 2.5), (0.99, 2.5), (1, 1.25), (2, 0.625),
+                           (4, 0.15625), (5, 0.078125), (6, 0.05), (600, 0.05)):
             with self.subTest(age=age):
                 self.assertEqual(required_pause(age), pause)
 
     def test_continuous_input_eventually_plays_in_a_small_gap(self):
-        ok, now = self.run_wait(lambda t: 0.06)
+        ok, now = self.run_wait(lambda t: 0.2)
         self.assertTrue(ok)
-        self.assertGreaterEqual(now, 30.0)
-        self.assertLess(now, 30.2)
+        self.assertGreaterEqual(now, 4.0)
+        self.assertLess(now, 4.1)
 
     def test_held_key_plays_after_max_wait(self):
         ok, now = self.run_wait(lambda t: 0.033)

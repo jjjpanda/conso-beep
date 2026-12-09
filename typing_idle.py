@@ -8,15 +8,14 @@ import threading
 import time
 
 TYPING_IDLE_S = 2.5
-RELAX_EVERY_S = 5.0
+RELAX_EVERY_S = 1.0
 MIN_TYPING_IDLE_S = 0.05
-MAX_WAIT_S = 30.0
+MAX_WAIT_S = 5.0
 POLL_S = 0.02
 RESCAN_S = 1.0
 
 
 def required_pause(waited_s):
-    """Halve the desired gap every five seconds, down to 50 milliseconds."""
     steps = max(0.0, waited_s) // RELAX_EVERY_S
     return max(MIN_TYPING_IDLE_S, TYPING_IDLE_S * 0.5 ** steps)
 

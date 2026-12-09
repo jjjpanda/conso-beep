@@ -276,7 +276,7 @@ class AudioDspTest(unittest.TestCase):
 
 class DaemonHttpTest(unittest.TestCase):
     @contextlib.contextmanager
-    def running_daemon(self, play_errors=(), typing_wait=None):
+    def running_daemon(self, play_errors=(), typing_wait=None, notes=()):
         played = []
         play_errors = list(play_errors)
         self.spatial_calls = []
@@ -284,7 +284,7 @@ class DaemonHttpTest(unittest.TestCase):
         ready = threading.Event()
         ports = []
         parser = beep.build_arg_parser()
-        args = parser.parse_args(["--listen"])
+        args = parser.parse_args(["--listen", "--", *notes])
 
         class FakeStream:
             active = True
@@ -457,6 +457,39 @@ class DaemonHttpTest(unittest.TestCase):
             self.assertEqual(len(played), 2)
             self.assertLess(len(played[0]), len(played[1]))
 
+    def test_newer_sound_from_same_live_ancestor_drops_older(self):
+        waiting = threading.Event()
+        quiet = threading.Event()
+
+        def typing_wait(stop, *, since=None):
+            waiting.set()
+            while not quiet.wait(0.01):
+                if stop():
+                    return False
+            return not stop()
+
+        requests = (("11,5", "0,0.8,50"), ("12,5", "0,0.8,50 4,0.8,50"), ("13,7", "0,0.8,50 4,0.8,50 7,0.8,50"))
+        with mock.patch.object(hostwin, "parent_map", return_value={}), \
+                mock.patch.object(hostwin, "_alive", side_effect=lambda line, i, _p: line[i] in (5, 7)), \
+                self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event):
+            for lineage, notes in requests:
+                self._http("POST", port, "/api/play", {"argv": [f"--lineage={lineage}", "--", *notes.split()]})
+                if lineage != "13,7":
+                    self.assertTrue(waiting.wait(2.0))
+                    waiting.clear()
+            quiet.set()
+            deadline = time.monotonic() + 2.0
+            while len(played) < 2 and time.monotonic() < deadline:
+                played_event.wait(0.01)
+                played_event.clear()
+            time.sleep(0.1)
+            self.assertEqual(len(played), 2)
+            self.assertLess(len(played[0]), len(played[1]))
+
+    def test_listener_plays_the_sound_that_started_it(self):
+        with self.running_daemon(notes=["0,0.8,50"]) as (_port, _token, _played, played_event):
+            self.assertTrue(played_event.wait(2.0))
+
     def test_dashboard_play_skips_typing_gate(self):
         typing_wait = mock.Mock(return_value=False)
         with self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event):
@@ -627,7 +660,9 @@ class DispatchPlayTest(unittest.TestCase):
     def test_fallback_spawns_listener_when_daemon_unavailable(self):
         args = beep.build_arg_parser().parse_args(["--root", "440", "--", "0,0.8,50"])
         placement = (0.5, 0.0, 0)
+        self.enterContext(mock.patch.object(beep, "lineage", return_value=[42, 7]))
         expected = ["--listen", *beep.play_argv(args, placement, args.notes)]
+        self.assertIn("--lineage=42,7", expected)
         for status in (None, 500):
             with mock.patch.object(beep, "http_post_json", return_value=(status, None)), \
                     mock.patch.object(beep, "spawn_detached") as spawn:
@@ -672,6 +707,16 @@ class HostWindowTest(unittest.TestCase):
     def test_ancestor_chain_stops_at_init_and_loops(self):
         self.assertEqual(hostwin.ancestor_chain(40, {40: 30, 30: 20, 20: 1}), [40, 30, 20])
         self.assertEqual(hostwin.ancestor_chain(5, {5: 6, 6: 5}), [5, 6])
+
+    def test_anchor_skips_dead_and_reused_pids(self):
+        parents = {12: 99, 5: 1, 7: 1}
+        with mock.patch.object(hostwin.sys, "platform", "win32"), \
+                mock.patch.object(hostwin, "parent_map", return_value=parents):
+            self.assertEqual(hostwin.anchors([[11, 12, 5], [8, 7], [3]]), [5, 7, None])
+
+    def test_lineage_flag_drops_invalid_pids(self):
+        args = beep.build_arg_parser().parse_args([f"--lineage=0,1,{2**31},-4,,42", "--", "0,0.8,50"])
+        self.assertEqual(args.lineage, [42])
 
     def test_find_host_prefers_ancestor_then_term_program(self):
         windows = [(1, 99, "Firefox", "foo"), (2, 30, "Terminal", "foo"), (3, 77, "Code", "foo - Code")]

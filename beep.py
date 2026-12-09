@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+import os
 import pathlib
 import re
 import socket
@@ -137,6 +138,9 @@ def build_arg_parser():
                         help="play a named melody instead of positional notes")
     parser.add_argument("--listen", action="store_true",
                         help="run the HTTP dashboard and rolling-buffer mic daemon")
+    parser.add_argument("--lineage", default=[],
+                        type=lambda s: [pid for pid in map(int, filter(None, s.split(","))) if 1 < pid < 2**31],
+                        help=argparse.SUPPRESS)
     parser.add_argument("notes", nargs="*", type=parse_note, metavar="semitones,vol,ms",
                         help="semitones from root (-48 to 48); vol 0-1, 0 is a rest; "
                              "ms until the next note (0-10000), notes ring past it")
@@ -212,9 +216,16 @@ def build_root_flags(args) -> list[str]:
     return []
 
 
+def lineage():
+    import hostwin
+
+    return hostwin.lineage(os.getpid())
+
+
 def play_argv(args, placement, notes):
     pan, muffle, ticks = placement
     return [*build_root_flags(args), f"--pan={pan:.4f}", f"--muffle={muffle:.4f}", f"--ticks={ticks}",
+            f"--lineage={','.join(map(str, lineage()))}",
             "--", *(f"{s:g},{v:g},{ms:g}" for s, v, ms in notes)]
 
 
