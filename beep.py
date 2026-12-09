@@ -13,6 +13,7 @@ DEFAULT_AUTO_KEY_SECONDS = 2.0
 DEFAULT_AVOID_SPEECH_SECONDS = 1.5
 DEFAULT_MIC_SECONDS = 2.0
 MAX_ROOT_HZ = 20000.0
+TONES = ("marimba", "sine")
 MAX_RECORD_SECONDS = 30.0
 NOTE_LIMITS = ((-48.0, 48.0, "semitones"), (0.0, 1.0, "vol"), (0.0, 10000.0, "ms"))
 DAEMON_PORT = 47392
@@ -111,7 +112,7 @@ def build_arg_parser():
     root_group = parser.add_mutually_exclusive_group(required=False)
     root_group.add_argument("--root", type=parse_root, default=None,
                             help=f"Hz number (523.25) or note name (C5, F#4, Bb3); default 440, max {MAX_ROOT_HZ:g}, "
-                                 "folded by octaves into 450-900 Hz")
+                                 "folded by octaves into 420-840 Hz")
     root_group.add_argument("--auto-key", nargs="?", type=parse_positive_float(MAX_RECORD_SECONDS, "--auto-key"),
                             const=DEFAULT_AUTO_KEY_SECONDS, default=None, metavar="SECONDS",
                             help=f"record SECONDS (default {DEFAULT_AUTO_KEY_SECONDS}) of mic audio, "
@@ -119,7 +120,7 @@ def build_arg_parser():
     root_group.add_argument("--avoid-speech", nargs="?", type=parse_positive_float(MAX_RECORD_SECONDS, "--avoid-speech"),
                             const=DEFAULT_AVOID_SPEECH_SECONDS, default=None, metavar="SECONDS",
                             help=f"record SECONDS (default {DEFAULT_AVOID_SPEECH_SECONDS}) of mic audio, "
-                                 "use quietest region in 450-900 Hz as root")
+                                 "use quietest region in 420-840 Hz as root")
     root_group.add_argument("--mic", nargs="?", type=parse_positive_float(MAX_RECORD_SECONDS, "--mic"),
                             const=DEFAULT_MIC_SECONDS, default=None, metavar="SECONDS",
                             help=f"record SECONDS (default {DEFAULT_MIC_SECONDS}) of mic audio, "
@@ -130,6 +131,10 @@ def build_arg_parser():
                         help="muffle amount from 0.0 (clear) to 1.0 (behind a wall); overrides auto-detection")
     parser.add_argument("--ticks", type=int, choices=range(4), default=None,
                         help="clicks before the melody (virtual-desktop distance); overrides auto-detection")
+    parser.add_argument("--default-root", type=parse_root, default=None, metavar="ROOT",
+                        help="root when no music key is heard (no mic, silence, or no mic mode); default 440")
+    parser.add_argument("--tone", choices=TONES, default=None,
+                        help="tone to play; overrides the automatic choice")
     parser.add_argument("--volume", type=parse_clamped_float(0.0, 1.0, "--volume"), default=None,
                         help="volume from 0.0 to 1.0; overrides the default and mic-derived volume")
     parser.add_argument("--verbose", action="store_true",
@@ -231,8 +236,9 @@ def lineage():
 
 def play_argv(args, placement, notes):
     pan, muffle, ticks = placement
-    volume = [] if args.volume is None else [f"--volume={args.volume:g}"]
-    return [*build_root_flags(args), *volume, f"--pan={pan:.4f}", f"--muffle={muffle:.4f}", f"--ticks={ticks}",
+    extra = [f"--{flag}={value}" for flag, value in (("volume", args.volume), ("tone", args.tone),
+                                                      ("default-root", args.default_root)) if value is not None]
+    return [*build_root_flags(args), *extra, f"--pan={pan:.4f}", f"--muffle={muffle:.4f}", f"--ticks={ticks}",
             f"--lineage={','.join(map(str, lineage()))}",
             "--", *(f"{s:g},{v:g},{ms:g}" for s, v, ms in notes)]
 

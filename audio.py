@@ -25,12 +25,12 @@ AMBIENT_PERCENTILE = 50
 TICK_HZ = 2200.0
 TICK_VOL = 1.0
 TICK_MS = 12
-LOW_CUT_HZ = 500.0
+LOW_CUT_HZ = 467.0
 CLICK_GAP_MS = 85
 CLICK_LEAD_MS = 60
 
 DEFAULT_ROOT_HZ = 440.0
-MAX_ROOT_HZ = 900.0
+MAX_ROOT_HZ = 840.0
 MAX_RECORD_SECONDS = 30.0
 MUSIC_CONFIDENCE_THRESHOLD = 0.35
 CHROMA_FMIN, CHROMA_FMAX = 130.0, 2100.0
@@ -327,6 +327,20 @@ def analyze_mic(flag, buffer):
     return root_hz, gain, timbre, f"{what}, ambient {level_db:.0f} dBFS"
 
 
+def _overrides(args, gain, timbre, desc, gain_override, timbre_override):
+    if getattr(args, "volume", None) is not None:
+        gain, desc = args.volume, f"{desc}, --volume"
+    if gain_override is not None:
+        gain = max(0.0, min(1.0, float(gain_override)))
+        desc = f"{desc}, override"
+    timbre = next((t for t in (timbre_override, getattr(args, "tone", None)) if t in TIMBRES), timbre)
+    return gain, timbre, desc
+
+
+def _default_root(args):
+    return getattr(args, "default_root", None) or DEFAULT_ROOT_HZ
+
+
 def resolve_mic(args, source=record_audio, gain_override=None, timbre_override=None):
     mic_modes = (("--auto-key", args.auto_key), ("--avoid-speech", args.avoid_speech), ("--mic", args.mic))
     for flag, seconds in mic_modes:
@@ -334,22 +348,18 @@ def resolve_mic(args, source=record_audio, gain_override=None, timbre_override=N
             continue
         buf = source(seconds)
         if buf is None:
-            root_hz, gain, timbre, what = DEFAULT_ROOT_HZ, DEFAULT_GAIN, DEFAULT_TIMBRE, "default (no mic)"
+            root_hz, gain, timbre, what = _default_root(args), DEFAULT_GAIN, DEFAULT_TIMBRE, "default (no mic)"
         else:
             root_hz, gain, timbre, what = analyze_mic(flag, buf)
+            if what.startswith("silence"):
+                root_hz = _default_root(args)
         desc = f"{what} ({flag} {seconds:.1f}s)"
         break
     else:
-        root_hz, desc = (args.root, "--root") if args.root is not None else (DEFAULT_ROOT_HZ, "default")
+        root_hz, desc = (args.root, "--root") if args.root is not None else (_default_root(args), "default")
         gain, timbre = DEFAULT_GAIN, DEFAULT_TIMBRE
 
-    if getattr(args, "volume", None) is not None:
-        gain, desc = args.volume, f"{desc}, --volume"
-    if gain_override is not None:
-        gain = max(0.0, min(1.0, float(gain_override)))
-        desc = f"{desc}, override"
-    if timbre_override in TIMBRES:
-        timbre = timbre_override
+    gain, timbre, desc = _overrides(args, gain, timbre, desc, gain_override, timbre_override)
 
     root_hz = fold_root(root_hz)
     print(f"[beep] root={root_hz:.2f} Hz gain={gain:.2f} tone={timbre} ({desc})", file=sys.stderr)
@@ -523,7 +533,7 @@ class MicRing:
             short_buf = self.recent(seconds)
             if short_buf is None:
                 root_hz, gain, timbre, desc = (
-                    DEFAULT_ROOT_HZ,
+                    _default_root(args),
                     DEFAULT_GAIN,
                     DEFAULT_TIMBRE,
                     f"default (no mic) ({flag} {seconds:.1f}s)",
@@ -533,7 +543,7 @@ class MicRing:
             mode, pc, conf = self._analyze_key_state(key_buf if key_buf is not None else short_buf)
             level_db, gain = ambient_level(short_buf)
             if pc is None:
-                root_hz, timbre, what = DEFAULT_ROOT_HZ, DEFAULT_TIMBRE, "silence"
+                root_hz, timbre, what = _default_root(args), DEFAULT_TIMBRE, "silence"
             elif flag == "--auto-key" or mode == "music":
                 root_hz = key_root_hz(pc)
                 timbre = "sine"
@@ -546,14 +556,10 @@ class MicRing:
             desc = f"{what}, ambient {level_db:.0f} dBFS ({flag} {seconds:.1f}s)"
             break
         else:
-            root_hz, desc = (args.root, "--root") if args.root is not None else (DEFAULT_ROOT_HZ, "default")
+            root_hz, desc = (args.root, "--root") if args.root is not None else (_default_root(args), "default")
             gain, timbre = DEFAULT_GAIN, DEFAULT_TIMBRE
 
-        if gain_override is not None:
-            gain = max(0.0, min(1.0, float(gain_override)))
-            desc = f"{desc}, override"
-        if timbre_override in TIMBRES:
-            timbre = timbre_override
+        gain, timbre, desc = _overrides(args, gain, timbre, desc, gain_override, timbre_override)
 
         root_hz = fold_root(root_hz)
         print(f"[beep] root={root_hz:.2f} Hz gain={gain:.2f} tone={timbre} ({desc})", file=sys.stderr)

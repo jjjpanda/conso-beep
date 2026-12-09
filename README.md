@@ -18,7 +18,8 @@ X11 needs `libXss.so.1` for typing pauses and `libXinerama.so.1` for panning.
 - It exits after 10 idle minutes, unless `Keep Alive`.
 - `--sync` plays in-process.
 - `--melody NAME` plays a built-in tone.
-- `--mic` matches pitch or avoids speech (`450-900 Hz`).
+- `--mic` matches pitch or avoids speech (`420-840 Hz`).
+- `--tone` picks sine or marimba, and `--default-root` sets the root when no music is heard.
 - It scales volume to room loudness and keeps the mic open.
 - The beep pans toward the terminal's monitor on Windows, macOS, X11, Sway, and Hyprland.
 - Beeps from other desktops sound muffled.

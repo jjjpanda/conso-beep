@@ -45,6 +45,21 @@ class BeepCliTest(unittest.TestCase):
                     beep.resolve_spatial(beep.build_arg_parser().parse_args(["--verbose"] * verbose))
                 self.assertEqual("grant Accessibility" in err.getvalue(), verbose)
 
+    def test_tone_and_default_root_flags(self):
+        self.assertEqual(set(beep.TONES), set(audio.TIMBRES))
+        args = beep.build_arg_parser().parse_args(["--tone", "marimba", "--default-root", "C5", "--", "0,1,50"])
+        argv = beep.play_argv(args, (0.0, 0.0, 0), args.notes)
+        self.assertIn("--tone=marimba", argv)
+        reparsed = beep.build_arg_parser().parse_args(argv)
+        self.assertAlmostEqual(audio.resolve_mic(reparsed)[0], 523.2511, places=3)
+        self.assertEqual(audio.resolve_mic(reparsed)[2], "marimba")
+        self.assertEqual(audio.resolve_mic(reparsed, timbre_override="sine")[2], "sine")
+        mic = beep.build_arg_parser().parse_args(["--mic", "1", "--tone", "sine", "--default-root", "500"])
+        silent = mock.patch.object(audio, "analyze_mic", return_value=(440.0, 0.4, "marimba", "silence, ambient -60 dBFS"))
+        with silent:
+            self.assertEqual(audio.resolve_mic(mic, source=lambda s: np.zeros(10))[::2], (500.0, "sine"))
+        self.assertEqual(audio.resolve_mic(mic, source=lambda s: None)[::2], (500.0, "sine"))
+
     def test_volume_flag(self):
         args = beep.build_arg_parser().parse_args(["--volume", "0.8", "--", "0,1,50"])
         self.assertIn("--volume=0.8", beep.play_argv(args, (0.0, 0.0, 0), args.notes))
@@ -83,11 +98,12 @@ class BeepCliTest(unittest.TestCase):
 
 class AudioDspTest(unittest.TestCase):
     def test_fold_root(self):
-        self.assertAlmostEqual(audio.fold_root(110.0), 880.0)
-        self.assertAlmostEqual(audio.fold_root(900.0), 900.0)
-        self.assertAlmostEqual(audio.fold_root(1800.0), 900.0)
-        self.assertAlmostEqual(audio.fold_root(450.0), 900.0)
+        self.assertAlmostEqual(audio.fold_root(110.0), 440.0)
+        self.assertAlmostEqual(audio.fold_root(840.0), 840.0)
+        self.assertAlmostEqual(audio.fold_root(1680.0), 840.0)
+        self.assertAlmostEqual(audio.fold_root(420.0), 840.0)
         self.assertAlmostEqual(audio.fold_root(400.0), 800.0)
+        self.assertAlmostEqual(audio.fold_root(900.0), 450.0)
 
     def test_compute_chroma_unbiased_and_sine(self):
         rng = np.random.default_rng(0)
@@ -225,16 +241,19 @@ class AudioDspTest(unittest.TestCase):
 
         self.assertEqual(resolve(["--mic", "1"], ("talking", 0, 0.1)), (quiet_root, ambient_gain, "marimba"))
         self.assertEqual(analyzed[-1], int(audio.KEY_WINDOW_S * sr))
-        self.assertEqual(resolve(["--mic", "1"], ("music", 9, 0.8)), (880.0, ambient_gain, "sine"))
+        self.assertEqual(resolve(["--mic", "1"], ("music", 9, 0.8)), (440.0, ambient_gain, "sine"))
         self.assertEqual(
             resolve(["--auto-key", "1"], ("talking", 7, 0.1)),
             (audio.fold_root(audio.key_root_hz(7)), ambient_gain, "sine"),
         )
-        self.assertEqual(resolve(["--mic", "1"], ("silence", None, 0.0)), (880.0, ambient_gain, "sine"))
+        self.assertEqual(resolve(["--mic", "1"], ("silence", None, 0.0)), (440.0, ambient_gain, "sine"))
         self.assertEqual(
             resolve(["--mic", "1"], ("music", 9, 0.8), gain_override=0.6, timbre_override="marimba"),
-            (880.0, 0.6, "marimba"),
+            (440.0, 0.6, "marimba"),
         )
+
+        self.assertEqual(resolve(["--mic", "1", "--tone", "marimba", "--default-root", "500"], ("silence", None, 0.0)),
+                         (500.0, ambient_gain, "marimba"))
 
         root_hz, gain, timbre, _ = audio.analyze_mic("--avoid-speech", ring._slice_tail(1.5))
         self.assertEqual(resolve(["--avoid-speech", "1.5"], None), (audio.fold_root(root_hz), gain, timbre))
@@ -242,7 +261,7 @@ class AudioDspTest(unittest.TestCase):
         with mock.patch.object(ring, "ensure_stream", return_value=False), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(
                 ring.resolve_for_args(parser.parse_args(["--mic", "1", "--melody", "done"])),
-                (880.0, audio.DEFAULT_GAIN, audio.DEFAULT_TIMBRE),
+                (440.0, audio.DEFAULT_GAIN, audio.DEFAULT_TIMBRE),
             )
 
     def test_framed_chroma_song_progression_and_noise_rejection(self):
