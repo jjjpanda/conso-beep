@@ -193,7 +193,7 @@ def compute_chroma(buffer, sample_rate, fmin=CHROMA_FMIN, fmax=CHROMA_FMAX):
     k_smooth = max(3, min(mag.shape[1], int(round(TONAL_SMOOTH_HZ / df)) | 1))
     pad_left = (k_smooth + 1) // 2
     pad_right = k_smooth - pad_left
-    cs = np.cumsum(np.pad(mag, ((0, 0), (pad_left, pad_right)), mode="edge"), axis=1)
+    cs = np.cumsum(np.pad(mag, ((0, 0), (pad_left, pad_right)), mode="edge"), axis=1, dtype=np.float64)
     baseline = (cs[:, k_smooth:] - cs[:, :-k_smooth]) / k_smooth
     excess = np.maximum(mag - TONAL_NOISE_GATE * baseline, 0.0) / (baseline + 1e-9)
     tonal_log = np.log1p(2.0 * excess)
