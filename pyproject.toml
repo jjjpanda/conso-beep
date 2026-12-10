@@ -4,8 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "conso-beep"
-version = "0.1.0"
+dynamic = ["version"]
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = ["numpy", "sounddevice"]
 
 [project.optional-dependencies]
@@ -16,6 +17,9 @@ conso-beep = "conso_beep.beep:main"
 
 [tool.setuptools.packages.find]
 include = ["conso_beep"]
+
+[tool.setuptools.dynamic]
+version = { attr = "conso_beep.__version__" }
 
 [tool.setuptools.package-data]
 conso_beep = ["dashboard.html"]

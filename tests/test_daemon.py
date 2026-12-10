@@ -10,7 +10,7 @@ from unittest import mock
 
 import numpy as np
 
-from conso_beep import audio, beep, daemon, haptics, hostwin, spatial, typing_idle
+from conso_beep import audio, beep, daemon, haptics, hostwin, input_idle, spatial
 
 
 class DaemonHttpTest(unittest.TestCase):
@@ -304,6 +304,15 @@ class DaemonHttpTest(unittest.TestCase):
             self.assertTrue(played_event.wait(2.0))
             typing_wait.assert_not_called()
 
+    def test_version_mismatch_rejects_and_stops_daemon(self):
+        with self.running_daemon() as (port, _token, played, _played_event):
+            st, body = self._http("POST", port, "/api/play", {"argv": ["--", "0,0.8,50"], "version": "0.0.0"})
+            self.assertEqual(st, 409)
+            self.assertEqual(json.loads(body)["version"], daemon.__version__)
+            self.daemon_thread.join(timeout=3.0)
+            self.assertFalse(self.daemon_thread.is_alive())
+        self.assertEqual(played, [])
+
     def test_listener_plays_the_sound_that_started_it(self):
         with self.running_daemon(notes=["0,0.8,50"]) as (_port, _token, _played, played_event):
             self.assertTrue(played_event.wait(2.0))
@@ -505,10 +514,10 @@ class DaemonHttpTest(unittest.TestCase):
             state.activity["ts"] = stale
             self.assertTrue(state.idle_expired())
 
-    def test_daemon_without_wait_idle_or_status_does_not_init_typing_idle(self):
+    def test_daemon_without_wait_idle_or_status_does_not_init_input_idle(self):
         with (
-            mock.patch.object(typing_idle, "_idle_source", None),
-            mock.patch.object(typing_idle, "_platform_idle_seconds", return_value=lambda: 10.0) as init,
+            mock.patch.object(input_idle, "_idle_source", None),
+            mock.patch.object(input_idle, "_platform_idle_seconds", return_value=lambda: 10.0) as init,
             self.running_daemon(notes=["0,0.8,50"]) as (_port, _token, _played, played_event),
         ):
             self.assertTrue(played_event.wait(2.0))

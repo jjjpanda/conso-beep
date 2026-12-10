@@ -99,7 +99,7 @@ class DispatchPlayTest(unittest.TestCase):
             with self.subTest(flags=flags):
                 args = beep.build_arg_parser().parse_args(["--sync", "--root", "440", *flags, "--", "0,0.8,50"])
                 with (
-                    mock.patch("conso_beep.typing_idle.wait_for_idle", return_value=True) as wait,
+                    mock.patch("conso_beep.input_idle.wait_for_idle", return_value=True) as wait,
                     mock.patch.object(audio, "resolve_mic", return_value=(440, 0.25, "sine")),
                     mock.patch.object(audio, "play_notes") as play,
                     mock.patch("conso_beep.haptics.tap") as tap,
@@ -109,9 +109,9 @@ class DispatchPlayTest(unittest.TestCase):
                 self.assertEqual(wait.call_count, waits)
                 tap.assert_called_once_with(2)
 
-    def test_sync_without_wait_idle_skips_typing_idle_import(self):
+    def test_sync_without_wait_idle_skips_input_idle_import(self):
         args = beep.build_arg_parser().parse_args(["--sync", "--root", "440", "--", "0,0.8,50"])
-        saved = sys.modules.pop("conso_beep.typing_idle", None)
+        saved = sys.modules.pop("conso_beep.input_idle", None)
         try:
             with (
                 mock.patch.object(audio, "resolve_mic", return_value=(440, 0.25, "sine")),
@@ -120,10 +120,10 @@ class DispatchPlayTest(unittest.TestCase):
             ):
                 beep.dispatch_play(args, args.notes, placement=(0, 0, 0))
                 self.assertTrue(play.call_args.kwargs["before_play"]())
-            self.assertNotIn("conso_beep.typing_idle", sys.modules)
+            self.assertNotIn("conso_beep.input_idle", sys.modules)
         finally:
             if saved is not None:
-                sys.modules["conso_beep.typing_idle"] = saved
+                sys.modules["conso_beep.input_idle"] = saved
 
     def test_play_argv_wait_idle_and_lineage_parent_pid(self):
         parser = beep.build_arg_parser()
@@ -289,6 +289,4 @@ class DispatchPlayTest(unittest.TestCase):
         with mock.patch.object(beep.subprocess, "Popen") as popen:
             beep.spawn_detached(["--listen", "--melody", "done"])
         cmd = popen.call_args.args[0]
-        self.assertEqual(cmd[:2], [sys.executable, "-c"])
-        self.assertIn("conso_beep.beep", cmd[2])
-        self.assertEqual(cmd[3:], ["--listen", "--melody", "done"])
+        self.assertEqual(cmd, [sys.executable, "-m", "conso_beep", "--listen", "--melody", "done"])

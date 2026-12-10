@@ -11,9 +11,9 @@ import threading
 import time
 from typing import cast
 
-from . import audio, haptics, hostwin
+from . import __version__, audio, haptics, hostwin
 from .constants import DAEMON_PORT
-from .typing_idle import TYPING_IDLE_S, idle_seconds, wait_for_idle
+from .input_idle import INPUT_IDLE_S, idle_seconds, wait_for_idle
 
 DAEMON_IDLE_S = 600
 DAEMON_MAX_MSG_BYTES = 65536
@@ -193,7 +193,7 @@ class _Daemon:
             "queue": pending,
             "input": {
                 "idle_s": input_idle_s,
-                "idle": None if input_idle_s is None else input_idle_s > TYPING_IDLE_S,
+                "idle": None if input_idle_s is None else input_idle_s > INPUT_IDLE_S,
             },
             "melodies": list(self.melodies.keys()),
             "melody_notes": {k: " ".join(v) for k, v in self.melodies.items()},
@@ -239,6 +239,8 @@ class _Daemon:
             timbre_req = body.get("timbre")
             queued = False
         else:
+            if isinstance(body, dict) and body.get("version", __version__) != __version__:
+                return 409, {"error": "version mismatch", "version": __version__}
             argv = body.get("argv") if isinstance(body, dict) else body
             timbre_req = None
             queued = True
@@ -380,7 +382,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if body is None:
             return
         if path == "/api/play":
-            self._send_json(*self.state.play(body))
+            status, payload = self.state.play(body)
+            self._send_json(status, payload)
+            if status == 409:
+                self.state.stop_event.set()
         elif path == "/api/controls":
             self._send_json(*self.state.update_controls(body))
         elif path == "/api/stop":

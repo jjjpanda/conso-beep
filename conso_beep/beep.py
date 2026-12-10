@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 
+from . import __version__
 from .constants import (
     DAEMON_PORT,
     DEFAULT_GAIN,
@@ -307,7 +308,9 @@ def http_post_json(path, payload, port=DAEMON_PORT, timeout=DAEMON_TIMEOUT_S):
 
 def send_to_daemon(argv, port=DAEMON_PORT):
     try:
-        status, _ = http_post_json("/api/play", {"argv": argv}, port=port, timeout=DAEMON_TIMEOUT_S)
+        status, _ = http_post_json(
+            "/api/play", {"argv": argv, "version": __version__}, port=port, timeout=DAEMON_TIMEOUT_S
+        )
     except OSError:
         return False
     return status is None or not 400 <= status < 500
@@ -390,7 +393,7 @@ def spawn_detached(beep_args: list[str]) -> None:
     root = str(pathlib.Path(__file__).resolve().parent.parent)
     env = os.environ.copy()
     env["PYTHONPATH"] = f"{root}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else root
-    cmd = [sys.executable, "-c", "import sys; from conso_beep.beep import main; sys.exit(main())", *beep_args]
+    cmd = [sys.executable, "-m", "conso_beep", *beep_args]
     kwargs: dict = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
@@ -411,7 +414,7 @@ def dispatch_play(args, notes, placement=None, port=DAEMON_PORT):
 
         pan, muffle, ticks = resolve_spatial(args) if placement is None else placement
         if args.wait_idle:
-            from .typing_idle import wait_for_idle
+            from .input_idle import wait_for_idle
 
             gate = wait_for_idle
         else:

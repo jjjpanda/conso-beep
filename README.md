@@ -24,7 +24,7 @@ CLI calls post to a background daemon on `http://127.0.0.1:47392` (`--port` or `
 
 ## Claude Code hooks
 
-Add to `~/.claude/settings.json`:
+Add to `~/.claude/settings.json`, replacing `/abs/path/to/conso-beep` with the output of `which conso-beep` (`where conso-beep` on Windows) since hooks may not see your venv:
 
 ```json
 {
@@ -34,7 +34,7 @@ Add to `~/.claude/settings.json`:
         "hooks": [
           {
             "type": "command",
-            "command": "conso-beep --mic --wait-idle --melody done"
+            "command": "/abs/path/to/conso-beep --mic --wait-idle --melody done"
           }
         ]
       }
@@ -45,7 +45,7 @@ Add to `~/.claude/settings.json`:
         "hooks": [
           {
             "type": "command",
-            "command": "conso-beep --mic --wait-idle --melody permission"
+            "command": "/abs/path/to/conso-beep --mic --wait-idle --melody permission"
           }
         ]
       },
@@ -54,7 +54,7 @@ Add to `~/.claude/settings.json`:
         "hooks": [
           {
             "type": "command",
-            "command": "conso-beep --mic --wait-idle --melody idle"
+            "command": "/abs/path/to/conso-beep --mic --wait-idle --melody idle"
           }
         ]
       },
@@ -63,7 +63,7 @@ Add to `~/.claude/settings.json`:
         "hooks": [
           {
             "type": "command",
-            "command": "conso-beep --mic --wait-idle --melody question"
+            "command": "/abs/path/to/conso-beep --mic --wait-idle --melody question"
           }
         ]
       }
@@ -73,7 +73,7 @@ Add to `~/.claude/settings.json`:
         "hooks": [
           {
             "type": "command",
-            "command": "conso-beep --mic --wait-idle --melody tool-fail"
+            "command": "/abs/path/to/conso-beep --mic --wait-idle --melody tool-fail"
           }
         ]
       }
