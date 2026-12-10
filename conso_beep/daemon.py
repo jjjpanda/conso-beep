@@ -1,0 +1,501 @@
+import hmac
+import http.server
+import json
+import math
+import os
+import pathlib
+import queue
+import secrets
+import socket
+import sys
+import threading
+import time
+from typing import Any, cast
+
+from . import __version__, haptics, hostwin, mic, room, synth
+from .constants import DAEMON_PORT
+from .input_idle import INPUT_IDLE_S, idle_seconds, wait_for_idle
+from .input_idle import close as close_idle
+from .request import MELODIES, PlayRequest, parse_lineage
+
+DAEMON_IDLE_S = 600
+DEFAULT_COOLDOWN_S = 5.0
+MAX_COOLDOWN_S = 60.0
+COOLDOWN_POLL_S = 0.1
+DAEMON_MAX_MSG_BYTES = 65536
+DASHBOARD_HTML = pathlib.Path(__file__).with_name("dashboard.html")
+
+
+class _DaemonHTTPServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = sys.platform != "win32"
+    state: "_Daemon"
+
+    def server_bind(self):
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
+
+
+class _Daemon:
+    def __init__(self, resolve_spatial_fn, melodies=MELODIES):
+        self.resolve_spatial_fn = resolve_spatial_fn
+        self.melodies = melodies
+        self.token = secrets.token_hex(16)
+        self.controls: dict[str, Any] = {"muted": False, "gain_override": None, "keep_alive": False}
+        self.state_lock = threading.Lock()
+        self.playback_lock = threading.Lock()
+        self.activity: dict[str, Any] = {"ts": time.monotonic(), "pending": 0, "playing": 0}
+        self.stop_event = threading.Event()
+        self.mic = mic.MicRing()
+        self.play_queue: queue.Queue[PlayRequest | None] = queue.Queue()
+        self.dashboard_queue: queue.Queue[PlayRequest | None] = queue.Queue()
+        self.waiting: list[PlayRequest] = []
+        self.played: list[tuple[list[int], float]] = []
+        self.active_threads: set[threading.Thread] = set()
+
+    def _apply_supersede_locked(self, request, held, anchors):
+        chain = request.lineage or []
+        for older, anchor in zip(held, anchors, strict=True):
+            if not older.started and anchor is not None and anchor in chain:
+                older.superseded = True
+                request.queued_at = min(request.queued_at, older.queued_at)
+
+    def supersede(self, request):
+        with self.state_lock:
+            held = [older for older in self.waiting if not older.started and not older.superseded]
+        anchors = hostwin.anchors([older.lineage or [] for older in held]) if held and request.lineage else []
+        if not anchors:
+            return
+        with self.state_lock:
+            self._apply_supersede_locked(request, held, anchors)
+
+    def cooldown_left(self, request):
+        cooldown = DEFAULT_COOLDOWN_S if request.cooldown is None else request.cooldown
+        chain = request.lineage or []
+        if not chain or cooldown <= 0:
+            return 0.0
+        now = time.monotonic()
+        with self.state_lock:
+            self.played = [(pids, ts) for pids, ts in self.played if now - ts < MAX_COOLDOWN_S]
+            played = list(self.played)
+        anchors = hostwin.anchors([pids for pids, _ in played])
+        last = max(
+            (ts for (_, ts), a in zip(played, anchors, strict=True) if a is not None and a in chain), default=None
+        )
+        return 0.0 if last is None else max(0.0, cooldown - (now - last))
+
+    def wait_cooldown(self, request):
+        deadline = time.monotonic() + self.cooldown_left(request)
+        while (left := deadline - time.monotonic()) > 0:
+            if self.cancelled() or request.superseded:
+                return False
+            time.sleep(min(left, COOLDOWN_POLL_S))
+        return True
+
+    def enqueue(self, request):
+        request.superseded = False
+        request.started = False
+        with self.state_lock:
+            held = [older for older in self.waiting if not older.started and not older.superseded]
+            request.queued_at = time.monotonic()
+        anchors = hostwin.anchors([older.lineage or [] for older in held]) if held and request.lineage else []
+        with self.state_lock:
+            if anchors:
+                self._apply_supersede_locked(request, held, anchors)
+            self.waiting.append(request)
+            self.activity["ts"] = request.queued_at
+            self.activity["pending"] += 1
+            self.play_queue.put(request)
+
+    def enqueue_dashboard(self, request):
+        request.superseded = False
+        request.started = False
+        with self.state_lock:
+            request.queued_at = time.monotonic()
+            self.activity["ts"] = request.queued_at
+            self.activity["playing"] += 1
+            self.dashboard_queue.put(request)
+
+    def cancelled(self):
+        with self.state_lock:
+            return self.stop_event.is_set() or self.controls["muted"]
+
+    def live_gain(self, default_gain: float) -> float:
+        with self.state_lock:
+            override = self.controls["gain_override"]
+        return default_gain if override is None else float(override)
+
+    def _record_played_locked(self, lineage):
+        if lineage:
+            now = time.monotonic()
+            self.played = [(pids, ts) for pids, ts in self.played if now - ts < MAX_COOLDOWN_S]
+            self.played.append((lineage, now))
+
+    def play_request(self, request):
+        try:
+            with self.state_lock:
+                if self.controls["muted"] or getattr(request, "superseded", False):
+                    return
+            if not self.wait_cooldown(request):
+                return
+            if request.wait_idle and not wait_for_idle(
+                lambda: self.cancelled() or request.superseded,
+                since=request.queued_at,
+            ):
+                return
+            with self.playback_lock:
+                with self.state_lock:
+                    if self.stop_event.is_set() or self.controls["muted"] or getattr(request, "superseded", False):
+                        return
+                    request.started = True
+                    self._record_played_locked(request.lineage)
+                    gain_override = self.controls["gain_override"]
+                root_hz, gain, timbre = self.mic.resolve_for_args(request, gain_override=gain_override)
+                placement = self.resolve_spatial_fn(request)
+                gate = haptics.with_taps(lambda: True, placement[2])
+
+                def play():
+                    synth.play_notes(
+                        root_hz,
+                        gain,
+                        request.notes,
+                        *placement,
+                        wait=True,
+                        timbre=timbre,
+                        before_play=gate,
+                        get_gain=lambda: self.live_gain(gain),
+                    )
+
+                self.mic.mute_playback()
+                try:
+                    play()
+                except synth.PortAudioError:
+                    self.mic.close()
+                    synth.reset_device()
+                    play()
+                finally:
+                    self.mic.unmute_playback()
+                    with self.state_lock:
+                        self._record_played_locked(request.lineage)
+        except Exception as e:
+            print(f"[beep] daemon playback error: {e!r}", file=sys.stderr)
+
+    def _process(self, request, on_done):
+        try:
+            if not self.stop_event.is_set():
+                self.play_request(request)
+        finally:
+            with self.state_lock:
+                on_done(request)
+                self.active_threads.discard(threading.current_thread())
+                self.activity["ts"] = time.monotonic()
+
+    def _drain_queue(self, q, on_done, spawn=False):
+        while (request := q.get()) is not None and not self.stop_event.is_set():
+            if spawn:
+                t = threading.Thread(target=self._process, args=(request, on_done), daemon=True)
+                with self.state_lock:
+                    self.active_threads.add(t)
+                t.start()
+            else:
+                self._process(request, on_done)
+
+    def worker_loop(self):
+        def finish(request):
+            self.waiting.remove(request)
+            self.activity["pending"] -= 1
+
+        self._drain_queue(self.play_queue, finish, spawn=True)
+
+    def dashboard_loop(self):
+        def finish(_request):
+            self.activity["playing"] -= 1
+
+        self._drain_queue(self.dashboard_queue, finish)
+
+    def idle_expired(self):
+        with self.state_lock:
+            return (
+                not self.controls["keep_alive"]
+                and self.activity["pending"] == 0
+                and self.activity["playing"] == 0
+                and (time.monotonic() - self.activity["ts"]) >= DAEMON_IDLE_S
+            )
+
+    def status(self):
+        mic_status = self.mic.snapshot_status()
+        with self.state_lock:
+            ctrl = dict(self.controls)
+            if ctrl["keep_alive"]:
+                idle_remaining = None
+            elif self.activity["pending"] or self.activity["playing"]:
+                idle_remaining = DAEMON_IDLE_S
+            else:
+                idle_remaining = max(0, round(DAEMON_IDLE_S - (time.monotonic() - self.activity["ts"])))
+            ctrl["idle_remaining_s"] = idle_remaining
+            pending = self.activity["pending"]
+        input_idle_s = idle_seconds()
+        return {
+            "mic": mic_status,
+            "controls": ctrl,
+            "queue": pending,
+            "input": {
+                "idle_s": input_idle_s,
+                "idle": None if input_idle_s is None else input_idle_s > INPUT_IDLE_S,
+            },
+            "melodies": list(self.melodies.keys()),
+            "melody_notes": {k: " ".join(v) for k, v in self.melodies.items()},
+        }
+
+    def play(self, body):
+        if isinstance(body, dict) and "version" in body:
+            if body["version"] != __version__:
+                return 409, {"error": "version mismatch", "version": __version__}
+            queued = True
+        else:
+            queued = False
+        try:
+            request = PlayRequest.from_payload(body, self.melodies)
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        with self.state_lock:
+            self.activity["ts"] = time.monotonic()
+            muted = self.controls["muted"]
+        if request.notes and not muted:
+            if queued:
+                self.enqueue(request)
+            else:
+                self.enqueue_dashboard(request)
+        return 200, {"ok": True, "muted": muted}
+
+    def clear(self, body):
+        if not isinstance(body, dict):
+            return 400, {"error": "expected JSON object"}
+        try:
+            lineage = parse_lineage(body.get("lineage"))
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        if lineage:
+            self.supersede(PlayRequest(notes=[], lineage=lineage))
+        return 200, {"ok": True}
+
+    @staticmethod
+    def controls_error(body):
+        if not isinstance(body, dict):
+            return "expected JSON object"
+        if "muted" in body and not isinstance(body["muted"], bool):
+            return "muted must be boolean"
+        if "keep_alive" in body and not isinstance(body["keep_alive"], bool):
+            return "keep_alive must be boolean"
+        go = body.get("gain_override")
+        if go is not None and (
+            not isinstance(go, (int, float)) or isinstance(go, bool) or not math.isfinite(go) or go < 0.0 or go > 1.0
+        ):
+            return "gain_override must be null or in [0, 1]"
+        return None
+
+    def update_controls(self, body):
+        error = self.controls_error(body)
+        if error:
+            return 400, {"error": error}
+        go = body.get("gain_override")
+        with self.state_lock:
+            self.activity["ts"] = time.monotonic()
+            if "muted" in body:
+                self.controls["muted"] = body["muted"]
+            if "keep_alive" in body:
+                self.controls["keep_alive"] = body["keep_alive"]
+            if "gain_override" in body:
+                self.controls["gain_override"] = None if go is None else float(go)
+            return 200, {"controls": dict(self.controls)}
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format, *args):
+        pass
+
+    @property
+    def _daemon_server(self) -> _DaemonHTTPServer:
+        return cast(_DaemonHTTPServer, self.server)
+
+    @property
+    def state(self) -> _Daemon:
+        return self._daemon_server.state
+
+    def _valid_origin_and_host(self):
+        bound = self._daemon_server.server_port
+        host = (self.headers.get("Host") or "").strip().lower()
+        allowed_hosts = {f"127.0.0.1:{bound}", f"localhost:{bound}", "127.0.0.1", "localhost"}
+        if host not in allowed_hosts:
+            return False
+        origin = self.headers.get("Origin")
+        if origin is not None:
+            allowed_origins = {f"http://127.0.0.1:{bound}", f"http://localhost:{bound}"}
+            if origin.strip().lower() not in allowed_origins:
+                return False
+        return True
+
+    def _valid_token(self):
+        supplied = self.headers.get("X-Conso-Token", "")
+        return hmac.compare_digest(supplied, self.state.token)
+
+    def _send_bytes(self, status, content_type, body):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_json(self, status, payload):
+        self._send_bytes(status, "application/json; charset=utf-8", json.dumps(payload).encode("utf-8"))
+
+    def _read_json_body(self):
+        raw_len = self.headers.get("Content-Length")
+        if raw_len is None:
+            self._send_json(400, {"error": "missing Content-Length"})
+            return None
+        try:
+            length = int(raw_len)
+        except ValueError:
+            self._send_json(400, {"error": "invalid Content-Length"})
+            return None
+        if length < 0:
+            self._send_json(400, {"error": "invalid Content-Length"})
+            return None
+        if length > DAEMON_MAX_MSG_BYTES:
+            self._send_json(413, {"error": "payload too large"})
+            return None
+        raw = self.rfile.read(length)
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._send_json(400, {"error": "invalid JSON"})
+            return None
+
+    def do_GET(self):
+        if not self._valid_origin_and_host():
+            self._send_json(403, {"error": "forbidden"})
+            return
+        path = self.path.split("?", 1)[0]
+        if path == "/":
+            html = DASHBOARD_HTML.read_text(encoding="utf-8").replace("{{TOKEN}}", self.state.token)
+            self._send_bytes(200, "text/html; charset=utf-8", html.encode("utf-8"))
+        elif path == "/api/status":
+            self._send_json(200, self.state.status())
+        else:
+            self._send_json(404, {"error": "not found"})
+
+    def do_POST(self):
+        if not self._valid_origin_and_host():
+            self._send_json(403, {"error": "forbidden"})
+            return
+        path = self.path.split("?", 1)[0]
+        if path in ("/api/controls", "/api/stop") and not self._valid_token():
+            self._send_json(403, {"error": "invalid token"})
+            return
+        body = self._read_json_body()
+        if body is None:
+            return
+        if path == "/api/play":
+            status, payload = self.state.play(body)
+            self._send_json(status, payload)
+            if status == 409:
+                self.state.stop_event.set()
+        elif path == "/api/clear":
+            self._send_json(*self.state.clear(body))
+        elif path == "/api/controls":
+            self._send_json(*self.state.update_controls(body))
+        elif path == "/api/stop":
+            self.state.stop_event.set()
+            self._send_json(200, {"ok": True})
+        else:
+            self._send_json(404, {"error": "not found"})
+
+
+def _bind_server(port: int) -> _DaemonHTTPServer | None:
+    attempts = 1 if port == 0 else 10
+    for attempt in range(attempts):
+        try:
+            return _DaemonHTTPServer(("127.0.0.1", port), _Handler)
+        except OSError:
+            if attempt + 1 < attempts:
+                time.sleep(0.05)
+    return None
+
+
+def serve(
+    initial_request,
+    resolve_spatial_fn,
+    melodies=MELODIES,
+    port=DAEMON_PORT,
+    ready_event=None,
+    bound_port_out=None,
+):
+    if initial_request is None:
+        raw_init = os.environ.pop("CONSO_BEEP_INIT", None)
+        if raw_init:
+            try:
+                initial_request = PlayRequest.from_payload(json.loads(raw_init), melodies)
+            except (ValueError, json.JSONDecodeError):
+                pass
+
+    server = _bind_server(port)
+    if server is None:
+        if initial_request is not None and initial_request.notes:
+            root_hz, gain, timbre = room.resolve_mic(initial_request)
+            placement = resolve_spatial_fn(initial_request)
+            synth.play_notes(
+                root_hz,
+                gain,
+                initial_request.notes,
+                *placement,
+                timbre=timbre,
+                before_play=haptics.with_taps(
+                    wait_for_idle if initial_request.wait_idle else (lambda: True),
+                    placement[2],
+                ),
+            )
+        return 0
+
+    state = _Daemon(resolve_spatial_fn, melodies)
+    server.state = state
+    server.timeout = 0.1
+    haptics.warm()
+    if bound_port_out is not None:
+        bound_port_out.append(server.server_port)
+    if ready_event is not None:
+        ready_event.set()
+
+    worker = threading.Thread(target=state.worker_loop, daemon=True)
+    dashboard_worker = threading.Thread(target=state.dashboard_loop, daemon=True)
+    worker.start()
+    dashboard_worker.start()
+
+    try:
+        if initial_request is not None and initial_request.notes:
+            state.enqueue(initial_request)
+        while not state.stop_event.is_set():
+            server.handle_request()
+            if state.idle_expired():
+                break
+    finally:
+        state.stop_event.set()
+        server.server_close()
+        state.play_queue.put(None)
+        state.dashboard_queue.put(None)
+        deadline = time.monotonic() + 5.0
+        for t in (worker, dashboard_worker):
+            t.join(timeout=max(0.0, deadline - time.monotonic()))
+        with state.state_lock:
+            threads = list(state.active_threads)
+        for t in threads:
+            t.join(timeout=max(0.0, deadline - time.monotonic()))
+        state.mic.close()
+        close_idle()
+
+    return 0
