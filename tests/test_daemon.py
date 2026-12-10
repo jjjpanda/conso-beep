@@ -1,0 +1,256 @@
+import argparse
+import http.client
+import re
+import threading
+import time
+import unittest
+from collections.abc import Callable
+from typing import Any
+from unittest.mock import patch
+
+from conso_beep import daemon, request
+from conso_beep.request import MELODIES, PlayRequest
+
+
+class TestRequestParsing(unittest.TestCase):
+    def test_parse_note(self):
+        self.assertEqual(request.parse_note("0,0.9,99"), (0.0, 0.9, 99.0))
+        self.assertEqual(request.parse_note("-3,0.5,100"), (-3.0, 0.5, 100.0))
+        for bad in ("0,0.9", "49,0.5,100", "0,1.1,100", "0,0.5,-1", "a,b,c"):
+            with self.subTest(bad=bad), self.assertRaises(argparse.ArgumentTypeError):
+                request.parse_note(bad)
+
+    def test_parse_root(self):
+        self.assertEqual(request.parse_root("440"), 440.0)
+        self.assertAlmostEqual(request.parse_root("A4"), 440.0, places=5)
+        self.assertAlmostEqual(request.parse_root("C5"), 523.25113, places=4)
+        self.assertAlmostEqual(request.parse_root("F#4"), 369.99442, places=4)
+        self.assertAlmostEqual(request.parse_root("Bb3"), 233.08188, places=4)
+        for bad in ("0", "-10", "20001", "notanote"):
+            with self.subTest(bad=bad), self.assertRaises(argparse.ArgumentTypeError):
+                request.parse_root(bad)
+
+    def test_from_payload_cli_and_dashboard(self):
+        cli_req = PlayRequest.from_payload(
+            {
+                "notes": [[0, 0.9, 99], [-3, 0.5, 120]],
+                "root": 440,
+                "pan": -0.5,
+                "muffle": 0.2,
+                "ticks": 1,
+                "wait_idle": True,
+                "cooldown": 2.5,
+                "lineage": [100, 50],
+                "cwd": "/tmp/proj",
+                "term": "vscode",
+                "console_hwnd": 123,
+            }
+        )
+        self.assertEqual(cli_req.notes, [(0.0, 0.9, 99.0), (-3.0, 0.5, 120.0)])
+        self.assertEqual(cli_req.root, 440.0)
+        self.assertIsNone(cli_req.mic)
+        self.assertEqual(cli_req.pan, -0.5)
+        self.assertEqual(cli_req.muffle, 0.2)
+        self.assertEqual(cli_req.ticks, 1)
+        self.assertTrue(cli_req.wait_idle)
+        self.assertEqual(cli_req.cooldown, 2.5)
+        self.assertEqual(cli_req.lineage, [100, 50])
+        self.assertEqual(cli_req.cwd, "/tmp/proj")
+        self.assertEqual(cli_req.term, "vscode")
+        self.assertEqual(cli_req.console_hwnd, 123)
+
+        melody_req = PlayRequest.from_payload({"melody": "done", "timbre": "auto"})
+        self.assertEqual(melody_req.notes, [request.parse_note(m) for m in MELODIES["done"]])
+        self.assertEqual(melody_req.mic, request.DEFAULT_MIC_SECONDS)
+        self.assertIsNone(melody_req.tone)
+
+        str_req = PlayRequest.from_payload({"notes": "0,0.8,80 4,0.9,100", "timbre": "marimba", "use_mic": False})
+        self.assertEqual(str_req.notes, [(0.0, 0.8, 80.0), (4.0, 0.9, 100.0)])
+        self.assertEqual(str_req.tone, "marimba")
+        self.assertIsNone(str_req.mic)
+
+        mic_req = PlayRequest.from_payload({"notes": [[0, 0.9, 99]], "use_mic": True})
+        self.assertEqual(mic_req.mic, request.DEFAULT_MIC_SECONDS)
+
+    def test_from_payload_invalid_inputs(self):
+        invalid_payloads: list[Any] = [
+            [],
+            {},
+            {"notes": [[0, 0.9, 99]], "root": True},
+            {"notes": [[0, 0.9, 99]], "volume": False},
+            {"notes": [[0, 0.9, 99]], "ticks": True},
+            {"notes": [[0, 0.9, 99]], "pan": True},
+            {"notes": [[0, 0.9, 99]], "muffle": False},
+            {"notes": [[0, 0.9, 99]], "cooldown": True},
+            {"notes": [[0, 0.9, 99]], "mic": True},
+            {"notes": [[0, 0.9, 99]], "console_hwnd": False},
+            {"notes": [[True, 0.5, 100]]},
+            {"notes": [[0, 0.9, 99]], "lineage": [True]},
+            {"notes": [[0, 0.9, 99]], "volume": 1.5},
+            {"notes": [[0, 0.9, 99]], "pan": -1.1},
+            {"notes": [[0, 0.9, 99]], "muffle": -0.1},
+            {"notes": [[0, 0.9, 99]], "ticks": 4},
+            {"notes": [[0, 0.9, 99]], "cooldown": 61.0},
+            {"notes": [[0, 0.9, 99]], "root": 0},
+            {"notes": [[0, 0.9, 99]], "root": 25000},
+            {"notes": [[0, 0.9, 99]], "mic": 0},
+            {"notes": [[0, 0.9, 99]], "mic": 31},
+            {"notes": [[0, 0.9, 99]], "lineage": [1]},
+            {"melody": "unknown-melody"},
+            {"notes": [[0, 0.9, 99]], "root": 440, "mic": 2.0},
+            {"notes": [[0, 0.9, 99]], "auto_key": 2.0, "avoid_speech": 1.0},
+        ]
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                PlayRequest.from_payload(payload)
+
+
+class TestDaemonLogic(unittest.TestCase):
+    def test_supersede_and_enqueue(self):
+        d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
+        r1 = PlayRequest(notes=[(0, 0.9, 99)], lineage=[100, 50])
+        r2 = PlayRequest(notes=[(4, 0.9, 99)], lineage=[200, 50])
+        r3 = PlayRequest(notes=[(7, 0.9, 99)], lineage=[300, 50])
+
+        with patch("conso_beep.daemon.hostwin.anchors", return_value=[50]):
+            d.enqueue(r1)
+            self.assertEqual(len(d.waiting), 1)
+            self.assertEqual(d.activity["pending"], 1)
+            d.enqueue(r2)
+
+        self.assertTrue(r1.superseded)
+        self.assertFalse(r2.superseded)
+        self.assertEqual(r2.queued_at, r1.queued_at)
+        self.assertEqual(d.activity["pending"], 2)
+
+        r2.started = True
+        with patch("conso_beep.daemon.hostwin.anchors", return_value=[50]):
+            d.supersede(r3)
+        self.assertFalse(r2.superseded)
+
+        r2.started = False
+        with patch("conso_beep.daemon.hostwin.anchors", return_value=[999]):
+            d.supersede(r3)
+        self.assertFalse(r2.superseded)
+
+    def test_mid_play_cooldown(self):
+        d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
+        started = threading.Event()
+        release = threading.Event()
+
+        def fake_play_notes(*_args, **_kwargs):
+            started.set()
+            release.wait(timeout=2.0)
+
+        r1 = PlayRequest(notes=[(0, 0.9, 99)], root=440.0, lineage=[100, 50], cooldown=5.0)
+        r2 = PlayRequest(notes=[(4, 0.9, 99)], root=440.0, lineage=[200, 50], cooldown=5.0)
+
+        with (
+            patch(
+                "conso_beep.daemon.hostwin.anchors",
+                side_effect=lambda lines: [line[-1] if line else None for line in lines],
+            ),
+            patch("conso_beep.daemon.haptics.with_taps", side_effect=lambda gate, _ticks: gate),
+            patch("conso_beep.daemon.synth.play_notes", side_effect=fake_play_notes),
+        ):
+            t1 = threading.Thread(target=d.play_request, args=(r1,))
+            t1.start()
+            try:
+                self.assertTrue(started.wait(timeout=2.0))
+                self.assertGreater(d.cooldown_left(r2), 0.0)
+            finally:
+                release.set()
+                t1.join(timeout=2.0)
+
+    def test_live_gain_and_gain_override(self):
+        d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
+        d.update_controls({"gain_override": 0.42})
+        captured: list[Callable[[], float]] = []
+
+        def fake_play_notes(*_args, **kwargs):
+            captured.append(kwargs["get_gain"])
+
+        req = PlayRequest(notes=[(0, 0.9, 99)], root=440.0)
+        with (
+            patch.object(d.mic, "resolve_for_args", return_value=(440.0, 0.42, "sine")) as resolve_mock,
+            patch("conso_beep.daemon.haptics.with_taps", side_effect=lambda gate, _ticks: gate),
+            patch("conso_beep.daemon.synth.play_notes", side_effect=fake_play_notes),
+        ):
+            d.play_request(req)
+
+        self.assertEqual(resolve_mock.call_args.kwargs["gain_override"], 0.42)
+        self.assertEqual(len(captured), 1)
+        get_gain = captured[0]
+        self.assertAlmostEqual(get_gain(), 0.42)
+        d.update_controls({"gain_override": 0.75})
+        self.assertAlmostEqual(get_gain(), 0.75)
+        d.update_controls({"gain_override": None})
+        self.assertAlmostEqual(get_gain(), 0.42)
+
+    def test_serve_shutdown_joins_active_threads_before_mic_close(self):
+        ready_event = threading.Event()
+        bound_port_out: list[int] = []
+        play_started = threading.Event()
+        allow_finish = threading.Event()
+        mic_closed = threading.Event()
+        events: list[str] = []
+
+        def fake_play_notes(*_args, **_kwargs):
+            play_started.set()
+            allow_finish.wait(timeout=3.0)
+            events.append("play_finished")
+
+        def fake_mic_close(_self):
+            events.append("mic_closed")
+            mic_closed.set()
+
+        req = PlayRequest(notes=[(0, 0.9, 99)], root=440.0)
+        with (
+            patch("conso_beep.daemon.haptics.warm"),
+            patch("conso_beep.daemon.haptics.with_taps", side_effect=lambda gate, _ticks: gate),
+            patch("conso_beep.daemon.close_idle"),
+            patch("conso_beep.daemon.synth.play_notes", side_effect=fake_play_notes),
+            patch("conso_beep.daemon.mic.MicRing.close", new=fake_mic_close),
+        ):
+            serve_thread = threading.Thread(
+                target=daemon.serve,
+                args=(req, lambda _r: (0.0, 0.0, 0)),
+                kwargs={"port": 0, "ready_event": ready_event, "bound_port_out": bound_port_out},
+                daemon=True,
+            )
+            serve_thread.start()
+            try:
+                self.assertTrue(ready_event.wait(timeout=3.0))
+                self.assertTrue(play_started.wait(timeout=3.0))
+                port = bound_port_out[0]
+
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+                try:
+                    conn.request("GET", "/")
+                    html = conn.getresponse().read().decode("utf-8")
+                    match = re.search(r'const TOKEN = "([0-9a-f]+)"', html)
+                    self.assertIsNotNone(match)
+                    assert match is not None
+                    token = match.group(1)
+
+                    conn.request(
+                        "POST",
+                        "/api/stop",
+                        body=b"{}",
+                        headers={"Content-Type": "application/json", "X-Conso-Token": token},
+                    )
+                    stop_resp = conn.getresponse()
+                    stop_resp.read()
+                    self.assertEqual(stop_resp.status, 200)
+                finally:
+                    conn.close()
+
+                time.sleep(0.25)
+                self.assertFalse(mic_closed.is_set())
+            finally:
+                allow_finish.set()
+                serve_thread.join(timeout=3.0)
+
+        self.assertFalse(serve_thread.is_alive())
+        self.assertTrue(mic_closed.is_set())
+        self.assertEqual(events, ["play_finished", "mic_closed"])

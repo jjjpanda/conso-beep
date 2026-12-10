@@ -2,7 +2,7 @@ import ctypes
 import functools
 import threading
 
-from .hostwin import bind
+from .ffi import bind
 
 ANY_PROPERTY_TYPE = 0
 IS_VIEWABLE = 2
@@ -200,3 +200,12 @@ def idle_seconds():
         if not lib.XScreenSaverQueryInfo(display.dpy, display.root, info):
             return None
         return info.contents.idle / 1000.0
+
+
+def close_screensaver():
+    with _idle_lock:
+        if _screensaver.cache_info().currsize:
+            _lib, display, info = _screensaver()
+            display.lib.XFree(info)
+            display.lib.XCloseDisplay(display.dpy)
+            _screensaver.cache_clear()

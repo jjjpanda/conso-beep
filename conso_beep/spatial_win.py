@@ -3,7 +3,8 @@ import pathlib
 import sys
 
 from . import hostwin
-from .spatial import compute_monitor_pan, pick_best_window, resolve_spatial_values
+from .ffi import bind
+from .spatial import compute_monitor_pan, resolve_spatial_values
 
 if sys.platform == "win32":
     import ctypes
@@ -23,15 +24,6 @@ if sys.platform == "win32":
             "sihost.exe",
             "system",
             "idle",
-        }
-    )
-    _VSCODE_EXES = frozenset(
-        {
-            "code.exe",
-            "code - insiders.exe",
-            "cursor.exe",
-            "windsurf.exe",
-            "codium.exe",
         }
     )
     _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
@@ -92,52 +84,36 @@ if sys.platform == "win32":
     _WNDENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
     _MONITORENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HMONITOR, wt.HDC, ctypes.POINTER(_RECT), wt.LPARAM)
 
-    _kernel32.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
-    _kernel32.CreateToolhelp32Snapshot.restype = wt.HANDLE
-    _kernel32.Process32FirstW.argtypes = [wt.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
-    _kernel32.Process32FirstW.restype = wt.BOOL
-    _kernel32.Process32NextW.argtypes = [wt.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
-    _kernel32.Process32NextW.restype = wt.BOOL
-    _kernel32.CloseHandle.argtypes = [wt.HANDLE]
-    _kernel32.CloseHandle.restype = wt.BOOL
-    _kernel32.GetConsoleWindow.argtypes = []
-    _kernel32.GetConsoleWindow.restype = wt.HWND
+    bind(_kernel32, "CreateToolhelp32Snapshot", wt.HANDLE, wt.DWORD, wt.DWORD)
+    bind(_kernel32, "Process32FirstW", wt.BOOL, wt.HANDLE, ctypes.POINTER(_PROCESSENTRY32W))
+    bind(_kernel32, "Process32NextW", wt.BOOL, wt.HANDLE, ctypes.POINTER(_PROCESSENTRY32W))
+    bind(_kernel32, "CloseHandle", wt.BOOL, wt.HANDLE)
+    bind(_kernel32, "GetConsoleWindow", wt.HWND)
 
-    _user32.EnumWindows.argtypes = [_WNDENUMPROC, wt.LPARAM]
-    _user32.EnumWindows.restype = wt.BOOL
-    _user32.IsWindowVisible.argtypes = [wt.HWND]
-    _user32.IsWindowVisible.restype = wt.BOOL
-    _user32.GetWindow.argtypes = [wt.HWND, wt.UINT]
-    _user32.GetWindow.restype = wt.HWND
-    _user32.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
-    _user32.GetWindowLongW.restype = wt.LONG
-    _user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
-    _user32.GetClassNameW.restype = ctypes.c_int
-    _user32.GetWindowTextLengthW.argtypes = [wt.HWND]
-    _user32.GetWindowTextLengthW.restype = ctypes.c_int
-    _user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
-    _user32.GetWindowTextW.restype = ctypes.c_int
-    _user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
-    _user32.GetWindowThreadProcessId.restype = wt.DWORD
-    _user32.EnumDisplayMonitors.argtypes = [wt.HDC, ctypes.POINTER(_RECT), _MONITORENUMPROC, wt.LPARAM]
-    _user32.EnumDisplayMonitors.restype = wt.BOOL
-    _user32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.POINTER(_MONITORINFO)]
-    _user32.GetMonitorInfoW.restype = wt.BOOL
-    _user32.MonitorFromWindow.argtypes = [wt.HWND, wt.DWORD]
-    _user32.MonitorFromWindow.restype = wt.HMONITOR
+    bind(_user32, "EnumWindows", wt.BOOL, _WNDENUMPROC, wt.LPARAM)
+    bind(_user32, "IsWindowVisible", wt.BOOL, wt.HWND)
+    bind(_user32, "GetWindow", wt.HWND, wt.HWND, wt.UINT)
+    bind(_user32, "GetWindowLongW", wt.LONG, wt.HWND, ctypes.c_int)
+    bind(_user32, "GetClassNameW", ctypes.c_int, wt.HWND, wt.LPWSTR, ctypes.c_int)
+    bind(_user32, "GetWindowTextLengthW", ctypes.c_int, wt.HWND)
+    bind(_user32, "GetWindowTextW", ctypes.c_int, wt.HWND, wt.LPWSTR, ctypes.c_int)
+    bind(_user32, "GetWindowThreadProcessId", wt.DWORD, wt.HWND, ctypes.POINTER(wt.DWORD))
+    bind(_user32, "EnumDisplayMonitors", wt.BOOL, wt.HDC, ctypes.POINTER(_RECT), _MONITORENUMPROC, wt.LPARAM)
+    bind(_user32, "GetMonitorInfoW", wt.BOOL, wt.HMONITOR, ctypes.POINTER(_MONITORINFO))
+    bind(_user32, "MonitorFromWindow", wt.HMONITOR, wt.HWND, wt.DWORD)
 
-    _ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wt.DWORD]
-    _ole32.CoInitializeEx.restype = ctypes.c_long
-    _ole32.CoUninitialize.argtypes = []
-    _ole32.CoUninitialize.restype = None
-    _ole32.CoCreateInstance.argtypes = [
+    bind(_ole32, "CoInitializeEx", ctypes.c_long, ctypes.c_void_p, wt.DWORD)
+    bind(_ole32, "CoUninitialize", None)
+    bind(
+        _ole32,
+        "CoCreateInstance",
+        ctypes.c_long,
         ctypes.POINTER(_GUID),
         ctypes.c_void_p,
         wt.DWORD,
         ctypes.POINTER(_GUID),
         ctypes.POINTER(ctypes.c_void_p),
-    ]
-    _ole32.CoCreateInstance.restype = ctypes.c_long
+    )
 
     def snapshot_processes() -> dict[int, tuple[int, str]]:
         snap = _kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
@@ -187,21 +163,9 @@ if sys.platform == "win32":
         _user32.EnumWindows(_WNDENUMPROC(cb), 0)
         return windows
 
-    def _match_chain_hwnd(
-        chain: list[int],
-        by_pid: dict[int, list[tuple[int, str]]],
-        cwd: str | pathlib.Path | None,
-    ) -> int | None:
-        for pid in chain:
-            if pid in by_pid:
-                hwnd = pick_best_window(by_pid[pid], cwd)
-                if hwnd is not None:
-                    return hwnd
-        return None
-
     def _console_host_hwnd(
         parents: dict[int, int] | None,
-        by_pid: dict[int, list[tuple[int, str]]],
+        windows: list[tuple[int, int, str, str]],
         cwd: str | pathlib.Path | None,
         con_hwnd: int | None = None,
     ) -> int | None:
@@ -216,25 +180,7 @@ if sys.platform == "win32":
             return con_hwnd
         if parents is None:
             parents = parents_from(snapshot_processes())
-        return _match_chain_hwnd(hostwin.ancestor_chain(con_pid.value, parents), by_pid, cwd)
-
-    def _env_host_windows(
-        windows: list[tuple[int, int, str, str]],
-        procs: dict[int, tuple[int, str]] | None,
-        term: str | None = None,
-    ) -> list[tuple[int, str]]:
-        hint = hostwin.term_hint() if term is None else term.lower()
-        if hint == "vscode":
-            if procs is None:
-                procs = snapshot_processes()
-            vsc_windows = [(h, t) for h, p, _c, t in windows if procs.get(p, (0, ""))[1].lower() in _VSCODE_EXES]
-            if vsc_windows:
-                return vsc_windows
-        if hint == "windows_terminal":
-            wt_windows = [(h, t) for h, _p, c, t in windows if c == "CASCADIA_HOSTING_WINDOW_CLASS"]
-            if wt_windows:
-                return wt_windows
-        return []
+        return hostwin.match_lineage(windows, cwd, hostwin.ancestor_chain(con_pid.value, parents))
 
     def _find_host_hwnd(
         cwd: str | pathlib.Path | None,
@@ -247,26 +193,27 @@ if sys.platform == "win32":
         if not windows:
             return None
 
-        by_pid: dict[int, list[tuple[int, str]]] = {}
-        for hwnd, pid, _cls, title in windows:
-            by_pid.setdefault(pid, []).append((hwnd, title))
-
-        procs = None
+        procs: dict[int, tuple[int, str]] | None = None
         if lineage is not None:
-            hwnd = _match_chain_hwnd(lineage, by_pid, cwd)
+            hwnd = hostwin.match_lineage(windows, cwd, lineage)
             if hwnd is None and console_hwnd:
-                hwnd = _console_host_hwnd(parents, by_pid, cwd, con_hwnd=console_hwnd)
+                hwnd = _console_host_hwnd(parents, windows, cwd, con_hwnd=console_hwnd)
         else:
             if parents is None:
                 procs = snapshot_processes()
                 parents = parents_from(procs)
-            hwnd = _match_chain_hwnd(hostwin.ancestor_chain(os.getpid(), parents), by_pid, cwd) or _console_host_hwnd(
-                parents, by_pid, cwd
-            )
+            hwnd = hostwin.match_lineage(windows, cwd, hostwin.ancestor_chain(os.getpid(), parents))
+            if hwnd is None:
+                hwnd = _console_host_hwnd(parents, windows, cwd)
         if hwnd is not None:
             return hwnd
-        hinted = _env_host_windows(windows, procs, term=term)
-        return pick_best_window(hinted or [(h, t) for h, _p, _c, t in windows], cwd)
+        if procs is None:
+            procs = snapshot_processes()
+        hint_windows = [
+            (h, p, c if c == "CASCADIA_HOSTING_WINDOW_CLASS" else pathlib.Path(procs.get(p, (0, ""))[1]).stem, t)
+            for h, p, c, t in windows
+        ]
+        return hostwin.match_hint(hint_windows, cwd, term=term)
 
     def _get_monitor_pan(hwnd: int) -> tuple[float, int, int]:
         monitors: list[tuple[int, int, int, int, int]] = []

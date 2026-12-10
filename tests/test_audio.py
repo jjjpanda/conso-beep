@@ -1,0 +1,121 @@
+import math
+import unittest
+
+import numpy as np
+
+from conso_beep import room, synth
+
+
+class TestSynth(unittest.TestCase):
+    def test_snap_to_scale(self):
+        cases = [
+            (0, 0),
+            (1, 0),
+            (2, 2),
+            (3, 2),
+            (4, 4),
+            (5, 5),
+            (6, 5),
+            (7, 7),
+            (11, 11),
+            (12, 12),
+            (-1, -1),
+            (-2, -3),
+            (-12, -12),
+        ]
+        for semitones, expected in cases:
+            with self.subTest(semitones=semitones):
+                self.assertEqual(synth.snap_to_scale(semitones), expected)
+
+    def test_fold_root(self):
+        self.assertEqual(synth.fold_root(440.0), 440.0)
+        self.assertEqual(synth.fold_root(220.0), 440.0)
+        self.assertEqual(synth.fold_root(420.0), 840.0)
+        self.assertEqual(synth.fold_root(840.0), 840.0)
+        self.assertEqual(synth.fold_root(880.0), 440.0)
+        self.assertEqual(synth.fold_root(1760.0), 440.0)
+        self.assertEqual(synth.fold_root(110.0), 440.0)
+        self.assertEqual(synth.fold_root(500.0, max_hz=400.0), 250.0)
+
+    def test_pan_gains(self):
+        gl_c, gr_c = synth.pan_gains(0.0)
+        self.assertAlmostEqual(gl_c, math.cos(math.pi / 4.0), places=7)
+        self.assertAlmostEqual(gr_c, math.sin(math.pi / 4.0), places=7)
+
+        gl_l, gr_l = synth.pan_gains(-1.0)
+        self.assertAlmostEqual(gl_l, 1.0, places=7)
+        self.assertAlmostEqual(gr_l, 0.0, places=7)
+
+        gl_r, gr_r = synth.pan_gains(1.0)
+        self.assertAlmostEqual(gl_r, 0.0, places=7)
+        self.assertAlmostEqual(gr_r, 1.0, places=7)
+
+        self.assertEqual(synth.pan_gains(-5.0), synth.pan_gains(-1.0))
+        self.assertEqual(synth.pan_gains(5.0), synth.pan_gains(1.0))
+
+        for pan in (-1.0, -0.5, 0.0, 0.5, 1.0):
+            gl, gr = synth.pan_gains(pan)
+            self.assertAlmostEqual(gl * gl + gr * gr, 1.0, places=7)
+
+    def test_render_phrase_rest_only(self):
+        self.assertIsNone(synth.render_phrase(440.0, []))
+        self.assertIsNone(synth.render_phrase(440.0, [(0, 0.0, 100), (4, 0.0, 100)]))
+
+    def test_render_phrase_stereo_multi_note(self):
+        out = synth.render_phrase(440.0, [(0, 0.8, 80), (4, 0.9, 120)], timbre="marimba")
+        self.assertIsNotNone(out)
+        assert out is not None
+        self.assertEqual(out.ndim, 2)
+        self.assertEqual(out.shape[1], 2)
+        self.assertGreater(out.shape[0], 0)
+        self.assertTrue(np.isfinite(out).all())
+        self.assertGreater(float(np.abs(out).max()), 0.0)
+        self.assertFalse(np.allclose(out[:, 0], out[:, 1]))
+
+
+class TestRoom(unittest.TestCase):
+    def test_compute_chroma_and_key_signature_c_major(self):
+        t = np.arange(synth.SAMPLE_RATE) / synth.SAMPLE_RATE
+        tones = [261.63, 293.66, 329.63, 349.23, 392.00, 440.00, 493.88]
+        buf = np.sum([np.sin(2 * np.pi * f * t) for f in tones], axis=0).astype(np.float32)
+        chroma = room.compute_chroma(buf, synth.SAMPLE_RATE)
+        self.assertAlmostEqual(float(chroma.sum()), 1.0, places=5)
+        candidates = room.key_signature_candidates(chroma)
+        self.assertEqual(candidates[0][0], 0)
+        self.assertEqual(room.KEY_SIGNATURES[candidates[0][0]], "C / Am")
+        self.assertGreater(candidates[0][1], 0.8)
+
+    def test_compute_chroma_silence_and_empty(self):
+        empty = np.array([], dtype=np.float32)
+        silent = np.zeros(synth.SAMPLE_RATE, dtype=np.float32)
+        self.assertTrue(np.all(room.compute_chroma(empty, synth.SAMPLE_RATE) == 0.0))
+        self.assertTrue(np.all(room.compute_chroma(silent, synth.SAMPLE_RATE) == 0.0))
+
+    def test_detect_quiet_freq_notched(self):
+        t = np.arange(synth.SAMPLE_RATE) / synth.SAMPLE_RATE
+        tones = [f for f in range(420, 845, 10) if not (560 <= f <= 640)]
+        buf = np.sum([np.sin(2 * np.pi * f * t) for f in tones], axis=0).astype(np.float32)
+        freq = room.detect_quiet_freq(buf, synth.SAMPLE_RATE, quiet=True)
+        self.assertGreaterEqual(freq, 555.0)
+        self.assertLessEqual(freq, 645.0)
+
+    def test_detect_quiet_freq_silence_fallback(self):
+        silent = np.zeros(synth.SAMPLE_RATE, dtype=np.float32)
+        self.assertEqual(room.detect_quiet_freq(silent, synth.SAMPLE_RATE, quiet=True, default=512.0), 512.0)
+
+    def test_ambient_level(self):
+        silent_db, silent_gain = room.ambient_level(np.zeros(synth.SAMPLE_RATE, dtype=np.float32))
+        self.assertLess(silent_db, -100.0)
+        self.assertEqual(silent_gain, room.AMBIENT_GAIN[0])
+
+        loud_db, loud_gain = room.ambient_level(np.full(synth.SAMPLE_RATE, 0.5, dtype=np.float32))
+        self.assertAlmostEqual(loud_db, 20.0 * math.log10(0.5), places=3)
+        self.assertEqual(loud_gain, room.AMBIENT_GAIN[1])
+
+        mid_db, mid_gain = room.ambient_level(np.full(synth.SAMPLE_RATE, 0.01, dtype=np.float32))
+        self.assertAlmostEqual(mid_db, -40.0, places=2)
+        self.assertAlmostEqual(mid_gain, 0.625, places=2)
+
+        short_db, short_gain = room.ambient_level(np.full(100, 0.01, dtype=np.float32))
+        self.assertAlmostEqual(short_db, -40.0, places=2)
+        self.assertAlmostEqual(short_gain, 0.625, places=2)

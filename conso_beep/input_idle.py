@@ -1,3 +1,4 @@
+import atexit
 import glob
 import os
 import pathlib
@@ -63,36 +64,68 @@ def _evdev_input_paths():
 def _evdev_idle_seconds():
     fds = {}
     last = [time.monotonic()]
+    lock = threading.Lock()
+    stop_event = threading.Event()
 
     def rescan():
         paths = set(_evdev_input_paths())
-        for path in paths - set(fds.values()):
+        with lock:
+            existing = set(fds.values())
+        for path in paths - existing:
             try:
-                fds[os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))] = path
-                last[0] = time.monotonic()
+                fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
             except OSError:
-                pass
+                continue
+            with lock:
+                fds[fd] = path
+                last[0] = time.monotonic()
 
     rescan()
 
     def watch():
         next_scan = time.monotonic() + RESCAN_S
-        while True:
-            ready = select.select(list(fds), [], [], max(0.0, next_scan - time.monotonic()))[0]
-            for fd in ready:
-                try:
-                    os.read(fd, 4096)
-                except OSError:
-                    del fds[fd]
-                    os.close(fd)
-            if ready:
-                last[0] = time.monotonic()
-            if time.monotonic() >= next_scan:
-                rescan()
-                next_scan = time.monotonic() + RESCAN_S
+        try:
+            while not stop_event.is_set():
+                with lock:
+                    fd_list = list(fds)
+                ready = select.select(fd_list, [], [], min(0.25, max(0.0, next_scan - time.monotonic())))[0]
+                for fd in ready:
+                    try:
+                        os.read(fd, 4096)
+                    except OSError:
+                        with lock:
+                            fds.pop(fd, None)
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+                if ready:
+                    with lock:
+                        last[0] = time.monotonic()
+                if time.monotonic() >= next_scan:
+                    rescan()
+                    next_scan = time.monotonic() + RESCAN_S
+        finally:
+            with lock:
+                for fd in list(fds):
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                fds.clear()
 
-    threading.Thread(target=watch, daemon=True).start()
-    return lambda: time.monotonic() - last[0] if fds else None
+    thread = threading.Thread(target=watch, daemon=True)
+    thread.start()
+
+    def read_fn():
+        with lock:
+            return time.monotonic() - last[0] if fds else None
+
+    def close_fn():
+        stop_event.set()
+        thread.join(timeout=0.5)
+
+    return read_fn, close_fn
 
 
 def _linux_idle_seconds():
@@ -100,39 +133,56 @@ def _linux_idle_seconds():
         from . import x11
 
         x11.idle_seconds()
-        return x11.idle_seconds
+        return x11.idle_seconds, x11.close_screensaver
     return _evdev_idle_seconds()
 
 
 def _platform_idle_seconds():
     try:
         if sys.platform == "win32":
-            return _windows_idle_seconds()
+            return _windows_idle_seconds(), None
         if sys.platform == "darwin":
             from . import macos
 
             macos.idle_seconds()
-            return macos.idle_seconds
+            return macos.idle_seconds, None
         if sys.platform.startswith("linux"):
             return _linux_idle_seconds()
     except (OSError, AttributeError):
         pass
-    return lambda: None
+    return (lambda: None), None
 
 
 _idle_source = None
+_idle_close = None
 _idle_lock = threading.Lock()
 
 
 def idle_seconds():
-    global _idle_source
+    global _idle_source, _idle_close
     source = _idle_source
     if source is None:
         with _idle_lock:
             if _idle_source is None:
-                _idle_source = _platform_idle_seconds()
+                _idle_source, _idle_close = _platform_idle_seconds()
             source = _idle_source
     return source()
+
+
+def close():
+    global _idle_source, _idle_close
+    with _idle_lock:
+        closer = _idle_close
+        _idle_source = None
+        _idle_close = None
+    if closer is not None:
+        try:
+            closer()
+        except (OSError, AttributeError):
+            pass
+
+
+atexit.register(close)
 
 
 def wait_for_idle(cancelled=lambda: False, *, since=None):

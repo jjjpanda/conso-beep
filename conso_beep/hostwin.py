@@ -11,14 +11,8 @@ TERMINAL_APPS = {
     "vscode": {"code", "code - insiders", "code-oss", "codium", "vscodium", "cursor", "windsurf"},
     "wezterm": {"wezterm", "wezterm-gui", "org.wezfurlong.wezterm"},
     "ghostty": {"ghostty", "com.mitchellh.ghostty"},
+    "windows_terminal": {"cascadia_hosting_window_class"},
 }
-
-
-def bind(lib, name, restype, *argtypes):
-    fn = getattr(lib, name)
-    fn.restype = restype
-    fn.argtypes = list(argtypes)
-    return fn
 
 
 def parent_map():
@@ -113,24 +107,33 @@ def ancestor_chain(pid, parents):
     return _walk_ancestors(pid, parents.get)
 
 
-def find_host(windows, cwd, pid=None, parents=None, lineage=None, term=None):
+def match_lineage(windows, cwd, chain):
     by_pid = {}
     for wid, wpid, _app, title in windows:
         by_pid.setdefault(wpid, []).append((wid, title))
-    chain = (
-        lineage
-        if lineage is not None
-        else ancestor_chain(os.getpid() if pid is None else pid, parent_map() if parents is None else parents)
-    )
     for ancestor in chain:
         if ancestor in by_pid:
             wid = pick_best_window(by_pid[ancestor], cwd)
             if wid is not None:
                 return wid
+    return None
+
+
+def match_hint(windows, cwd, term=None):
     hint = term_hint() if term is None else term.lower()
     apps = TERMINAL_APPS.get(hint, set())
     hinted = [(wid, title) for wid, _p, app, title in windows if app.lower() in apps]
     return pick_best_window(hinted or [(wid, title) for wid, _p, _a, title in windows], cwd)
+
+
+def find_host(windows, cwd, pid=None, parents=None, lineage=None, term=None):
+    chain = (
+        lineage
+        if lineage is not None
+        else ancestor_chain(os.getpid() if pid is None else pid, parent_map() if parents is None else parents)
+    )
+    wid = match_lineage(windows, cwd, chain)
+    return wid if wid is not None else match_hint(windows, cwd, term=term)
 
 
 def monitor_of(monitors, rect):

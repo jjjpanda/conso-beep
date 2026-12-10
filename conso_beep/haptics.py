@@ -4,7 +4,7 @@ import sys
 import threading
 import time
 
-from .audio import CLICK_GAP_MS, TICK_MS
+from .synth import CLICK_GAP_MS, TICK_MS
 
 ACTUATION_ID = 6
 TAP_INTERVAL_S = (TICK_MS + CLICK_GAP_MS) / 1000
@@ -35,7 +35,7 @@ def _load_actuator():
 
 def _open_actuator():
     from . import macos
-    from .hostwin import bind
+    from .ffi import bind
 
     u32, vp = ctypes.c_uint32, ctypes.c_void_p
     io = ctypes.CDLL(macos.FRAMEWORK.format("IOKit"))
