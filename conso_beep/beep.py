@@ -400,6 +400,7 @@ def spawn_detached(beep_args: list[str]) -> None:
         "stderr": subprocess.DEVNULL,
         "close_fds": True,
         "env": env,
+        "cwd": root,
     }
     if sys.platform == "win32":
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
