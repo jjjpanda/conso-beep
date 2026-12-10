@@ -170,26 +170,28 @@ class _Daemon:
         except Exception as e:
             print(f"[beep] daemon playback error: {e!r}", file=sys.stderr)
 
-    def _drain_queue(self, q, on_done):
-        while True:
-            request = q.get()
-            if request is None:
-                break
-            try:
-                if self.stop_event.is_set():
-                    break
+    def _process(self, request, on_done):
+        try:
+            if not self.stop_event.is_set():
                 self.play_request(request)
-            finally:
-                with self.state_lock:
-                    on_done(request)
-                    self.activity["ts"] = time.monotonic()
+        finally:
+            with self.state_lock:
+                on_done(request)
+                self.activity["ts"] = time.monotonic()
+
+    def _drain_queue(self, q, on_done, spawn=False):
+        while (request := q.get()) is not None and not self.stop_event.is_set():
+            if spawn:
+                threading.Thread(target=self._process, args=(request, on_done), daemon=True).start()
+            else:
+                self._process(request, on_done)
 
     def worker_loop(self):
         def finish(request):
             self.waiting.remove(request)
             self.activity["pending"] -= 1
 
-        self._drain_queue(self.play_queue, finish)
+        self._drain_queue(self.play_queue, finish, spawn=True)
 
     def dashboard_loop(self):
         def finish(_request):
