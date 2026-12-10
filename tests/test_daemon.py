@@ -1,6 +1,8 @@
 import argparse
 import http.client
 import re
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -133,6 +135,20 @@ class TestDaemonLogic(unittest.TestCase):
             d.supersede(r3)
         self.assertFalse(r2.superseded)
 
+    def test_clear_supersedes_same_session(self):
+        d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
+        r1 = PlayRequest(notes=[(0, 0.9, 99)], lineage=[100, 50])
+        with patch("conso_beep.daemon.hostwin.anchors", return_value=[50]):
+            d.enqueue(r1)
+            self.assertEqual(d.clear({"lineage": [300, 77]}), (200, {"ok": True}))
+            self.assertFalse(r1.superseded)
+        with patch("conso_beep.daemon.hostwin.anchors", return_value=[50]):
+            self.assertEqual(d.clear({"lineage": [300, 50]}), (200, {"ok": True}))
+        self.assertTrue(r1.superseded)
+        self.assertEqual(d.clear({})[0], 200)
+        self.assertEqual(d.clear({"lineage": ["x"]})[0], 400)
+        self.assertEqual(d.clear([])[0], 400)
+
     def test_mid_play_cooldown(self):
         d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
         started = threading.Event()
@@ -254,3 +270,11 @@ class TestDaemonLogic(unittest.TestCase):
         self.assertFalse(serve_thread.is_alive())
         self.assertTrue(mic_closed.is_set())
         self.assertEqual(events, ["play_finished", "mic_closed"])
+
+
+class TestEntryPoint(unittest.TestCase):
+    def test_runs_as_script_path_without_site(self):
+        main_py = daemon.pathlib.Path(daemon.__file__).with_name("__main__.py")
+        out = subprocess.run([sys.executable, "-S", str(main_py), "--help"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("--clear", out.stdout)

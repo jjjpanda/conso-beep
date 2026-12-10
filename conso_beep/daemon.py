@@ -16,7 +16,7 @@ from . import __version__, haptics, hostwin, mic, room, synth
 from .constants import DAEMON_PORT
 from .input_idle import INPUT_IDLE_S, idle_seconds, wait_for_idle
 from .input_idle import close as close_idle
-from .request import MELODIES, PlayRequest
+from .request import MELODIES, PlayRequest, parse_lineage
 
 DAEMON_IDLE_S = 600
 DEFAULT_COOLDOWN_S = 5.0
@@ -270,6 +270,17 @@ class _Daemon:
                 self.enqueue_dashboard(request)
         return 200, {"ok": True, "muted": muted}
 
+    def clear(self, body):
+        if not isinstance(body, dict):
+            return 400, {"error": "expected JSON object"}
+        try:
+            lineage = parse_lineage(body.get("lineage"))
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        if lineage:
+            self.supersede(PlayRequest(notes=[], lineage=lineage))
+        return 200, {"ok": True}
+
     @staticmethod
     def controls_error(body):
         if not isinstance(body, dict):
@@ -395,6 +406,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._send_json(status, payload)
             if status == 409:
                 self.state.stop_event.set()
+        elif path == "/api/clear":
+            self._send_json(*self.state.clear(body))
         elif path == "/api/controls":
             self._send_json(*self.state.update_controls(body))
         elif path == "/api/stop":

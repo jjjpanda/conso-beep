@@ -213,7 +213,7 @@ def _parse_tone(body: dict[str, Any]) -> str | None:
     return tone
 
 
-def _parse_lineage(raw_lineage: object) -> list[int] | None:
+def parse_lineage(raw_lineage: object) -> list[int] | None:
     if raw_lineage is None:
         return None
     if not isinstance(raw_lineage, list):
@@ -316,7 +316,7 @@ class PlayRequest:
         cooldown = (
             _check_clamped_float(body["cooldown"], 0.0, 60.0, "cooldown") if body.get("cooldown") is not None else None
         )
-        lineage = _parse_lineage(body.get("lineage"))
+        lineage = parse_lineage(body.get("lineage"))
 
         cwd = body.get("cwd")
         if cwd is not None and not isinstance(cwd, str):

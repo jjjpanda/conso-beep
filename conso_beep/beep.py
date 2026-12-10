@@ -148,6 +148,9 @@ def build_arg_parser():
     )
     parser.add_argument("--listen", action="store_true", help="run the HTTP dashboard and rolling-buffer mic daemon")
     parser.add_argument(
+        "--clear", action="store_true", help="drop queued beeps from this terminal session, e.g. on prompt submit"
+    )
+    parser.add_argument(
         "--port", type=parse_port, default=None, help=f"daemon port (default {DAEMON_PORT}, or CONSO_BEEP_PORT)"
     )
     parser.add_argument(
@@ -323,6 +326,14 @@ def main(argv=None):
     if args.listen and args.sync:
         parser.error("--listen cannot be combined with --sync")
     port = resolve_port(args, parser)
+    if args.clear:
+        if args.listen or args.sync or args.melody or args.notes:
+            parser.error("--clear cannot be combined with --listen, --sync, --melody or notes")
+        try:
+            http_post_json("/api/clear", {"lineage": lineage()}, port=port)
+        except OSError:
+            pass
+        return 0
     if args.melody:
         if args.notes:
             parser.error("--melody cannot be combined with positional notes")
