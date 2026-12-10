@@ -135,56 +135,108 @@ def build_arg_parser():
     parser = BeepArgumentParser(
         prog="beep.py",
         epilog=f"Mic SECONDS is capped at {MAX_RECORD_SECONDS:g}: a fresh recording with --sync, "
-               f"otherwise a lookback over audio the daemon already heard. Without a mic mode or --volume, volume is {DEFAULT_GAIN:g}. "
-               "Notes must follow --, e.g. beep.py --root 440 -- -3,0.7,90",
+        f"otherwise a lookback over audio the daemon already heard. Without a mic mode or --volume, volume is {DEFAULT_GAIN:g}. "
+        "Notes must follow --, e.g. beep.py --root 440 -- -3,0.7,90",
     )
     root_group = parser.add_mutually_exclusive_group(required=False)
-    root_group.add_argument("--root", type=parse_root, default=None,
-                            help=f"Hz number (523.25) or note name (C5, F#4, Bb3); default {DEFAULT_ROOT_HZ:g}, max {MAX_INPUT_ROOT_HZ:g}, "
-                                 f"folded by octaves into {MAX_ROOT_HZ / 2:g}-{MAX_ROOT_HZ:g} Hz")
-    root_group.add_argument("--auto-key", nargs="?", type=parse_positive_float(MAX_RECORD_SECONDS, "--auto-key"),
-                            const=DEFAULT_AUTO_KEY_SECONDS, default=None, metavar="SECONDS",
-                            help=f"record SECONDS (default {DEFAULT_AUTO_KEY_SECONDS}) of mic audio, "
-                                 "use detected key signature's root")
-    root_group.add_argument("--avoid-speech", nargs="?", type=parse_positive_float(MAX_RECORD_SECONDS, "--avoid-speech"),
-                            const=DEFAULT_AVOID_SPEECH_SECONDS, default=None, metavar="SECONDS",
-                            help=f"record SECONDS (default {DEFAULT_AVOID_SPEECH_SECONDS}) of mic audio, "
-                                 f"use quietest region in {MAX_ROOT_HZ / 2:g}-{MAX_ROOT_HZ:g} Hz as root")
-    root_group.add_argument("--mic", nargs="?", type=parse_positive_float(MAX_RECORD_SECONDS, "--mic"),
-                            const=DEFAULT_MIC_SECONDS, default=None, metavar="SECONDS",
-                            help=f"record SECONDS (default {DEFAULT_MIC_SECONDS}) of mic audio, "
-                                 "auto-detect music vs talking and use --auto-key or --avoid-speech behavior")
-    parser.add_argument("--pan", type=parse_clamped_float(-1.0, 1.0, "--pan"), default=None,
-                        help="stereo pan from -1.0 (left) to 1.0 (right); overrides auto-detection")
-    parser.add_argument("--muffle", type=parse_clamped_float(0.0, 1.0, "--muffle"), default=None,
-                        help="muffle amount from 0.0 (clear) to 1.0 (behind a wall); overrides auto-detection")
-    parser.add_argument("--ticks", type=int, choices=range(MAX_TICKS + 1), default=None,
-                        help="clicks before the melody (virtual-desktop distance); overrides auto-detection")
-    parser.add_argument("--default-root", type=parse_root, default=None, metavar="ROOT",
-                        help="fallback root: with no mic mode and no --root, or when the mic is unavailable, "
-                             f"silent, or has no clear quiet region; default {DEFAULT_ROOT_HZ:g}")
-    parser.add_argument("--tone", choices=TONES, default=None,
-                        help="tone to play; overrides the automatic choice")
-    parser.add_argument("--volume", type=parse_clamped_float(0.0, 1.0, "--volume"), default=None,
-                        help="volume from 0.0 to 1.0; overrides the default and mic-derived volume")
-    parser.add_argument("--verbose", action="store_true",
-                        help="log resolved spatial settings to stderr")
-    parser.add_argument("--wait-idle", action="store_true",
-                        help="wait for a pause in typing before playing")
-    parser.add_argument("--sync", action="store_true",
-                        help="play audio synchronously in-process (with stderr logs) instead of via daemon")
-    parser.add_argument("--melody", choices=MELODIES, default=None,
-                        help="play a named melody instead of positional notes")
-    parser.add_argument("--listen", action="store_true",
-                        help="run the HTTP dashboard and rolling-buffer mic daemon")
-    parser.add_argument("--port", type=parse_port, default=None,
-                        help=f"daemon port (default {DAEMON_PORT}, or CONSO_BEEP_PORT)")
-    parser.add_argument("--lineage", default=[],
-                        type=lambda s: [pid for pid in map(int, filter(None, s.split(","))) if 1 < pid < 2**31],
-                        help=argparse.SUPPRESS)
-    parser.add_argument("notes", nargs="*", type=parse_note, metavar="semitones,vol,ms",
-                        help="semitones from root (-48 to 48); vol 0-1, 0 is a rest; "
-                             "ms until the next note (0-10000), notes ring past it")
+    root_group.add_argument(
+        "--root",
+        type=parse_root,
+        default=None,
+        help=f"Hz number (523.25) or note name (C5, F#4, Bb3); default {DEFAULT_ROOT_HZ:g}, max {MAX_INPUT_ROOT_HZ:g}, "
+        f"folded by octaves into {MAX_ROOT_HZ / 2:g}-{MAX_ROOT_HZ:g} Hz",
+    )
+    root_group.add_argument(
+        "--auto-key",
+        nargs="?",
+        type=parse_positive_float(MAX_RECORD_SECONDS, "--auto-key"),
+        const=DEFAULT_AUTO_KEY_SECONDS,
+        default=None,
+        metavar="SECONDS",
+        help=f"record SECONDS (default {DEFAULT_AUTO_KEY_SECONDS}) of mic audio, use detected key signature's root",
+    )
+    root_group.add_argument(
+        "--avoid-speech",
+        nargs="?",
+        type=parse_positive_float(MAX_RECORD_SECONDS, "--avoid-speech"),
+        const=DEFAULT_AVOID_SPEECH_SECONDS,
+        default=None,
+        metavar="SECONDS",
+        help=f"record SECONDS (default {DEFAULT_AVOID_SPEECH_SECONDS}) of mic audio, "
+        f"use quietest region in {MAX_ROOT_HZ / 2:g}-{MAX_ROOT_HZ:g} Hz as root",
+    )
+    root_group.add_argument(
+        "--mic",
+        nargs="?",
+        type=parse_positive_float(MAX_RECORD_SECONDS, "--mic"),
+        const=DEFAULT_MIC_SECONDS,
+        default=None,
+        metavar="SECONDS",
+        help=f"record SECONDS (default {DEFAULT_MIC_SECONDS}) of mic audio, "
+        "auto-detect music vs talking and use --auto-key or --avoid-speech behavior",
+    )
+    parser.add_argument(
+        "--pan",
+        type=parse_clamped_float(-1.0, 1.0, "--pan"),
+        default=None,
+        help="stereo pan from -1.0 (left) to 1.0 (right); overrides auto-detection",
+    )
+    parser.add_argument(
+        "--muffle",
+        type=parse_clamped_float(0.0, 1.0, "--muffle"),
+        default=None,
+        help="muffle amount from 0.0 (clear) to 1.0 (behind a wall); overrides auto-detection",
+    )
+    parser.add_argument(
+        "--ticks",
+        type=int,
+        choices=range(MAX_TICKS + 1),
+        default=None,
+        help="clicks before the melody (virtual-desktop distance); overrides auto-detection",
+    )
+    parser.add_argument(
+        "--default-root",
+        type=parse_root,
+        default=None,
+        metavar="ROOT",
+        help="fallback root: with no mic mode and no --root, or when the mic is unavailable, "
+        f"silent, or has no clear quiet region; default {DEFAULT_ROOT_HZ:g}",
+    )
+    parser.add_argument("--tone", choices=TONES, default=None, help="tone to play; overrides the automatic choice")
+    parser.add_argument(
+        "--volume",
+        type=parse_clamped_float(0.0, 1.0, "--volume"),
+        default=None,
+        help="volume from 0.0 to 1.0; overrides the default and mic-derived volume",
+    )
+    parser.add_argument("--verbose", action="store_true", help="log resolved spatial settings to stderr")
+    parser.add_argument("--wait-idle", action="store_true", help="wait for a pause in typing before playing")
+    parser.add_argument(
+        "--sync",
+        action="store_true",
+        help="play audio synchronously in-process (with stderr logs) instead of via daemon",
+    )
+    parser.add_argument(
+        "--melody", choices=MELODIES, default=None, help="play a named melody instead of positional notes"
+    )
+    parser.add_argument("--listen", action="store_true", help="run the HTTP dashboard and rolling-buffer mic daemon")
+    parser.add_argument(
+        "--port", type=parse_port, default=None, help=f"daemon port (default {DAEMON_PORT}, or CONSO_BEEP_PORT)"
+    )
+    parser.add_argument(
+        "--lineage",
+        default=[],
+        type=lambda s: [pid for pid in map(int, filter(None, s.split(","))) if 1 < pid < 2**31],
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "notes",
+        nargs="*",
+        type=parse_note,
+        metavar="semitones,vol,ms",
+        help="semitones from root (-48 to 48); vol 0-1, 0 is a rest; "
+        "ms until the next note (0-10000), notes ring past it",
+    )
     return parser
 
 
@@ -219,8 +271,9 @@ def http_post_json(path, payload, port=DAEMON_PORT, timeout=DAEMON_TIMEOUT_S):
         f"Content-Length: {len(body)}\r\n"
         "Connection: close\r\n\r\n"
     ).encode("ascii") + body
+    conn = socket.create_connection(("127.0.0.1", port), timeout=timeout)
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=timeout) as conn:
+        with conn:
             conn.settimeout(timeout)
             conn.sendall(req)
             chunks = []
@@ -248,8 +301,11 @@ def http_post_json(path, payload, port=DAEMON_PORT, timeout=DAEMON_TIMEOUT_S):
 
 
 def send_to_daemon(argv, port=DAEMON_PORT):
-    status, _ = http_post_json("/api/play", {"argv": argv}, port=port, timeout=DAEMON_TIMEOUT_S)
-    return status == 200
+    try:
+        http_post_json("/api/play", {"argv": argv}, port=port, timeout=DAEMON_TIMEOUT_S)
+    except OSError:
+        return False
+    return True
 
 
 def build_root_flags(args) -> list[str]:
@@ -272,14 +328,24 @@ def lineage(parents=None):
 
 def play_argv(args, placement, notes, parents=None):
     pan, muffle, ticks = placement
-    extra = [f"--{flag}={value}" for flag, value in (("volume", args.volume), ("tone", args.tone),
-                                                      ("default-root", args.default_root)) if value is not None]
+    extra = [
+        f"--{flag}={value}"
+        for flag, value in (("volume", args.volume), ("tone", args.tone), ("default-root", args.default_root))
+        if value is not None
+    ]
     if args.wait_idle:
         extra.append("--wait-idle")
     pids = lineage() if parents is None else lineage(parents=parents)
-    return [*build_root_flags(args), *extra, f"--pan={pan:.4f}", f"--muffle={muffle:.4f}", f"--ticks={ticks}",
-            f"--lineage={','.join(map(str, pids))}",
-            "--", *(f"{s:g},{v:g},{ms:g}" for s, v, ms in notes)]
+    return [
+        *build_root_flags(args),
+        *extra,
+        f"--pan={pan:.4f}",
+        f"--muffle={muffle:.4f}",
+        f"--ticks={ticks}",
+        f"--lineage={','.join(map(str, pids))}",
+        "--",
+        *(f"{s:g},{v:g},{ms:g}" for s, v, ms in notes),
+    ]
 
 
 def spawn_detached(beep_args: list[str]) -> None:
@@ -310,12 +376,14 @@ def dispatch_play(args, placement, notes, port=DAEMON_PORT, parents=None):
 
             gate = wait_for_idle
         else:
+
             def gate() -> bool:
                 return True
 
         root_hz, gain, timbre = audio.resolve_mic(args)
-        audio.play_notes(root_hz, gain, notes, *placement, timbre=timbre,
-                         before_play=haptics.with_taps(gate, placement[2]))
+        audio.play_notes(
+            root_hz, gain, notes, *placement, timbre=timbre, before_play=haptics.with_taps(gate, placement[2])
+        )
         return
     argv = play_argv(args, placement, notes) if parents is None else play_argv(args, placement, notes, parents=parents)
     if not send_to_daemon(argv, port=port):

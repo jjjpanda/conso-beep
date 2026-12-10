@@ -34,9 +34,11 @@ class BeepCliTest(unittest.TestCase):
         self.assertEqual(beep.parse_root("500"), 500.0)
 
     def test_permission_hints_only_when_verbose(self):
-        with mock.patch.object(sys, "platform", "darwin"), \
-                mock.patch("conso_beep.spatial.detect_spatial", return_value=(0.0, 0.0, 0, "x")), \
-                mock.patch("conso_beep.macos.missing_permissions", return_value=["Accessibility"]):
+        with (
+            mock.patch.object(sys, "platform", "darwin"),
+            mock.patch("conso_beep.spatial.detect_spatial", return_value=(0.0, 0.0, 0, "x")),
+            mock.patch("conso_beep.macos.missing_permissions", return_value=["Accessibility"]),
+        ):
             for verbose in (False, True):
                 err = io.StringIO()
                 with contextlib.redirect_stderr(err):
@@ -53,7 +55,9 @@ class BeepCliTest(unittest.TestCase):
         self.assertEqual(audio.resolve_mic(reparsed)[2], "marimba")
         self.assertEqual(audio.resolve_mic(reparsed, timbre_override="sine")[2], "sine")
         mic = beep.build_arg_parser().parse_args(["--mic", "1", "--tone", "sine", "--default-root", "500"])
-        silent = mock.patch.object(audio, "analyze_mic", return_value=(440.0, 0.4, "marimba", "silence, ambient -60 dBFS"))
+        silent = mock.patch.object(
+            audio, "analyze_mic", return_value=(440.0, 0.4, "marimba", "silence, ambient -60 dBFS")
+        )
         with silent:
             self.assertEqual(audio.resolve_mic(mic, source=lambda s: np.zeros(10))[::2], (500.0, "sine"))
         self.assertEqual(audio.resolve_mic(mic, source=lambda s: None)[::2], (500.0, "sine"))
@@ -65,8 +69,10 @@ class BeepCliTest(unittest.TestCase):
         args = beep.build_arg_parser().parse_args(["--volume", "0.8", "--", "0,1,50"])
         self.assertIn("--volume=0.8", beep.play_argv(args, (0.0, 0.0, 0), args.notes))
         self.assertEqual(audio.resolve_mic(args)[1], 0.8)
-        self.assertEqual(daemon._Daemon.current_gain(mock.Mock(state_lock=threading.Lock(),
-                                                               controls={"gain_override": None}), args), 0.8)
+        self.assertEqual(
+            daemon._Daemon.current_gain(mock.Mock(state_lock=threading.Lock(), controls={"gain_override": None}), args),
+            0.8,
+        )
 
     def test_parse_positive_float_validation(self):
         parser = beep.build_arg_parser()
@@ -156,19 +162,23 @@ class AudioDspTest(unittest.TestCase):
     def test_play_notes_constant_power_pan_and_mono_fallback(self):
         played = []
         notes = [(0.0, 0.9, 99.0)]
-        with mock.patch.object(audio, "supports_stereo_output", return_value=True), \
-                mock.patch.object(audio.sd, "play", side_effect=lambda data, sr, latency=None: played.append(data)):
+        with (
+            mock.patch.object(audio, "supports_stereo_output", return_value=True),
+            mock.patch.object(audio.sd, "play", side_effect=lambda data, sr, latency=None: played.append(data)),
+        ):
             for pan in (-1.0, 0.0, 1.0):
                 audio.play_notes(440.0, 0.25, notes, pan=pan, muffle=0.0, ticks=0, wait=False)
-        energies = [float(np.sum(buf ** 2)) for buf in played]
+        energies = [float(np.sum(buf**2)) for buf in played]
         self.assertAlmostEqual(energies[0], energies[1], delta=energies[1] * 0.02)
         self.assertAlmostEqual(energies[2], energies[1], delta=energies[1] * 0.02)
         self.assertAlmostEqual(float(np.max(np.abs(played[0][:, 1]))), 0.0, places=5)
         self.assertAlmostEqual(float(np.max(np.abs(played[2][:, 0]))), 0.0, places=5)
 
         mono_played = []
-        with mock.patch.object(audio, "supports_stereo_output", return_value=False), \
-                mock.patch.object(audio.sd, "play", side_effect=lambda data, sr, latency=None: mono_played.append(data)):
+        with (
+            mock.patch.object(audio, "supports_stereo_output", return_value=False),
+            mock.patch.object(audio.sd, "play", side_effect=lambda data, sr, latency=None: mono_played.append(data)),
+        ):
             audio.play_notes(440.0, 0.25, notes, pan=-1.0, muffle=0.0, ticks=0, wait=False)
         self.assertEqual(mono_played[0].ndim, 1)
         self.assertAlmostEqual(float(np.max(np.abs(mono_played[0]))), 0.25, places=5)
@@ -176,8 +186,10 @@ class AudioDspTest(unittest.TestCase):
     def test_play_notes_ticks_peak_and_length(self):
         played = []
         notes = [(0.0, 0.9, 99.0)]
-        with mock.patch.object(audio, "supports_stereo_output", return_value=True), \
-                mock.patch.object(audio.sd, "play", side_effect=lambda data, sr, latency=None: played.append(data)):
+        with (
+            mock.patch.object(audio, "supports_stereo_output", return_value=True),
+            mock.patch.object(audio.sd, "play", side_effect=lambda data, sr, latency=None: played.append(data)),
+        ):
             audio.play_notes(440.0, 0.5, notes, ticks=0, wait=False)
             audio.play_notes(440.0, 0.5, notes, ticks=2, wait=False)
         tick_n = int(audio.SAMPLE_RATE * audio.TICK_MS / 1000)
@@ -186,32 +198,39 @@ class AudioDspTest(unittest.TestCase):
         self.assertEqual(len(played[1]) - len(played[0]), 2 * (tick_n + gap_n) + lead_n)
         np.testing.assert_allclose(played[1][:, 0], played[1][:, 1])
         self.assertAlmostEqual(float(np.max(np.abs(played[1][:tick_n]))), 0.5 * audio.TICK_VOL, places=4)
-        self.assertEqual(float(np.max(np.abs(played[1][tick_n:tick_n + gap_n]))), 0.0)
+        self.assertEqual(float(np.max(np.abs(played[1][tick_n : tick_n + gap_n]))), 0.0)
 
     def test_play_notes_waits_before_output_and_honors_cancellation(self):
         def make_gate(lst, value):
             def gate():
                 lst.append("gate")
                 return value
+
             return gate
 
         for allowed in (False, True):
             order = []
-            with mock.patch.object(audio, "supports_stereo_output", return_value=True), \
-                    mock.patch.object(audio.sd, "play", side_effect=lambda *a, o=order, **kw: o.append("play")), \
-                    mock.patch.object(audio.sd, "wait") as wait:
+            with (
+                mock.patch.object(audio, "supports_stereo_output", return_value=True),
+                mock.patch.object(audio.sd, "play", side_effect=lambda *a, o=order, **kw: o.append("play")),
+                mock.patch.object(audio.sd, "wait") as wait,
+            ):
                 audio.play_notes(440, 0.25, [(0, 1, 50)], before_play=make_gate(order, allowed))
             self.assertEqual(order, ["gate", "play"] if allowed else ["gate"])
             self.assertEqual(wait.call_count, int(allowed))
 
     def test_gain_is_resolved_after_typing_gate(self):
         volume = [0.75]
+
         def gate():
             volume[0] = 0.0
             return True
 
-        with mock.patch.object(audio, "supports_stereo_output", return_value=True), \
-                mock.patch.object(audio.sd, "play") as play, mock.patch.object(audio.sd, "wait"):
+        with (
+            mock.patch.object(audio, "supports_stereo_output", return_value=True),
+            mock.patch.object(audio.sd, "play") as play,
+            mock.patch.object(audio.sd, "wait"),
+        ):
             audio.play_notes(440, volume[0], [(0, 1, 50)], before_play=gate, get_gain=lambda: volume[0])
         self.assertEqual(float(np.max(np.abs(play.call_args.args[0]))), 0.0)
 
@@ -238,9 +257,12 @@ class AudioDspTest(unittest.TestCase):
             def fake_state(buf):
                 analyzed.append(len(buf))
                 return state
-            with mock.patch.object(ring, "ensure_stream", return_value=True), \
-                    mock.patch.object(ring, "_analyze_key_state", side_effect=fake_state), \
-                    contextlib.redirect_stderr(io.StringIO()):
+
+            with (
+                mock.patch.object(ring, "ensure_stream", return_value=True),
+                mock.patch.object(ring, "_analyze_key_state", side_effect=fake_state),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
                 return ring.resolve_for_args(parser.parse_args(argv + ["--melody", "done"]), **kw)
 
         self.assertEqual(resolve(["--mic", "1"], ("talking", 0, 0.1)), (quiet_root, ambient_gain, "marimba"))
@@ -256,8 +278,10 @@ class AudioDspTest(unittest.TestCase):
             (440.0, 0.6, "marimba"),
         )
 
-        self.assertEqual(resolve(["--mic", "1", "--tone", "marimba", "--default-root", "500"], ("silence", None, 0.0)),
-                         (500.0, ambient_gain, "marimba"))
+        self.assertEqual(
+            resolve(["--mic", "1", "--tone", "marimba", "--default-root", "500"], ("silence", None, 0.0)),
+            (500.0, ambient_gain, "marimba"),
+        )
 
         root_hz, gain, timbre, _ = audio.analyze_mic("--avoid-speech", ring._slice_tail(1.5))
         self.assertEqual(resolve(["--avoid-speech", "1.5"], None), (audio.fold_root(root_hz), gain, timbre))
@@ -276,15 +300,17 @@ class AudioDspTest(unittest.TestCase):
             t = np.arange(int(sr * dur)) / sr
             return sum(np.sin(2 * np.pi * f * t) + 0.5 * np.sin(4 * np.pi * f * t) for f in freqs) / len(freqs)
 
-        song = np.concatenate([
-            chord([261.63, 329.63, 392.00], 3.0),
-            chord([196.00, 246.94, 293.66], 3.0),
-            chord([220.00, 261.63, 329.63], 3.0),
-            chord([174.61, 220.00, 261.63], 3.0),
-        ]) + 0.5 * rng.standard_normal(sr * 12)
+        song = np.concatenate(
+            [
+                chord([261.63, 329.63, 392.00], 3.0),
+                chord([196.00, 246.94, 293.66], 3.0),
+                chord([220.00, 261.63, 329.63], 3.0),
+                chord([174.61, 220.00, 261.63], 3.0),
+            ]
+        ) + 0.5 * rng.standard_normal(sr * 12)
         for beat in range(24):
             i = int(beat * 0.5 * sr)
-            song[i:i + 1500] += 2.5 * rng.standard_normal(1500) * np.exp(-np.arange(1500) / 350)
+            song[i : i + 1500] += 2.5 * rng.standard_normal(1500) * np.exp(-np.arange(1500) / 350)
 
         pc, conf = audio.key_signature_candidates(audio.compute_chroma(song.astype(np.float32), sr))[0]
         self.assertEqual(audio.KEY_SIGNATURES[pc], "C / Am")
@@ -305,8 +331,10 @@ class AudioDspTest(unittest.TestCase):
             [(7, 0.80), (0, 0.65)],
             [(7, 0.18), (0, 0.12)],
         ]
-        with mock.patch.object(audio, "compute_chroma", return_value=np.ones(12) / 12), \
-                mock.patch.object(audio, "key_signature_candidates", side_effect=seq):
+        with (
+            mock.patch.object(audio, "compute_chroma", return_value=np.ones(12) / 12),
+            mock.patch.object(audio, "key_signature_candidates", side_effect=seq),
+        ):
             self.assertEqual(ring._analyze_key_state(dummy), ("music", 0, 0.70))
             self.assertEqual(ring._analyze_key_state(dummy), ("music", 0, 0.25))
             self.assertEqual(ring._analyze_key_state(dummy), ("music", 0, 0.70))
@@ -352,8 +380,10 @@ class AudioDspTest(unittest.TestCase):
 
         with ring.lock:
             ring.filled = 0
-        with mock.patch.object(ring, "ensure_stream", return_value=True), \
-                mock.patch.object(audio.time, "sleep", side_effect=lambda _s: ring.close()):
+        with (
+            mock.patch.object(ring, "ensure_stream", return_value=True),
+            mock.patch.object(audio.time, "sleep", side_effect=lambda _s: ring.close()),
+        ):
             self.assertIsNone(ring.recent(audio.DAEMON_MIN_MIC_S))
         self.assertFalse(ring.snapshot_status()["active"])
 
@@ -376,14 +406,18 @@ class AudioDspTest(unittest.TestCase):
         self.assertEqual((ring._mode, ring._locked_key), ("music", 0))
 
         ring._status_cache = None
-        with mock.patch.object(audio, "compute_chroma", return_value=np.ones(12) / 12), \
-                mock.patch.object(audio, "key_signature_candidates", return_value=[(7, 0.1), (0, 0.05)]):
+        with (
+            mock.patch.object(audio, "compute_chroma", return_value=np.ones(12) / 12),
+            mock.patch.object(audio, "key_signature_candidates", return_value=[(7, 0.1), (0, 0.05)]),
+        ):
             self.assertEqual(ring.snapshot_status()["mode"], "talking")
         self.assertEqual((ring._mode, ring._locked_key), ("music", 0))
 
         ring._status_cache = None
-        with mock.patch.object(audio, "compute_chroma", return_value=np.ones(12) / 12), \
-                mock.patch.object(audio, "key_signature_candidates", return_value=[(7, 0.9), (0, 0.5)]):
+        with (
+            mock.patch.object(audio, "compute_chroma", return_value=np.ones(12) / 12),
+            mock.patch.object(audio, "key_signature_candidates", return_value=[(7, 0.9), (0, 0.5)]),
+        ):
             self.assertEqual(ring.snapshot_status()["key"], audio.KEY_SIGNATURES[7])
         self.assertEqual((ring._mode, ring._locked_key), ("music", 0))
 
@@ -420,12 +454,14 @@ class DaemonHttpTest(unittest.TestCase):
             self.spatial_calls.append((placement, list(req.notes)))
             return placement
 
-        with mock.patch.object(daemon.sd, "InputStream", return_value=FakeStream(), create=True), \
-                mock.patch.object(audio.sd, "InputStream", return_value=FakeStream()), \
-                mock.patch.object(audio.sd, "play", side_effect=fake_play), \
-                mock.patch.object(audio.sd, "wait"), \
-                mock.patch.object(daemon, "wait_for_idle", side_effect=typing_wait or (lambda stop=None, **kw: True)), \
-                mock.patch.object(audio, "supports_stereo_output", return_value=True):
+        with (
+            mock.patch.object(daemon.sd, "InputStream", return_value=FakeStream(), create=True),
+            mock.patch.object(audio.sd, "InputStream", return_value=FakeStream()),
+            mock.patch.object(audio.sd, "play", side_effect=fake_play),
+            mock.patch.object(audio.sd, "wait"),
+            mock.patch.object(daemon, "wait_for_idle", side_effect=typing_wait or (lambda stop=None, **kw: True)),
+            mock.patch.object(audio, "supports_stereo_output", return_value=True),
+        ):
             t = threading.Thread(
                 target=daemon.serve,
                 args=(args, parser.parse_args, fake_spatial, beep.MELODIES),
@@ -473,16 +509,22 @@ class DaemonHttpTest(unittest.TestCase):
             self.assertEqual(data["melodies"], list(beep.MELODIES.keys()))
 
             self.assertTrue(
-                beep.send_to_daemon(["--root", "440", "--pan=0", "--muffle=0", "--ticks=0", "--", "0,0.8,50"], port=port)
+                beep.send_to_daemon(
+                    ["--root", "440", "--pan=0", "--muffle=0", "--ticks=0", "--", "0,0.8,50"], port=port
+                )
             )
             self.assertTrue(played_event.wait(timeout=2.0))
             self.assertEqual(len(played), 1)
 
             played_event.clear()
-            st, _ = self._http("POST", port, "/api/controls", {"muted": True, "keep_alive": True}, {"X-Conso-Token": token})
+            st, _ = self._http(
+                "POST", port, "/api/controls", {"muted": True, "keep_alive": True}, {"X-Conso-Token": token}
+            )
             self.assertEqual(st, 200)
             self.assertTrue(
-                beep.send_to_daemon(["--root", "440", "--pan=0", "--muffle=0", "--ticks=0", "--", "0,0.8,50"], port=port)
+                beep.send_to_daemon(
+                    ["--root", "440", "--pan=0", "--muffle=0", "--ticks=0", "--", "0,0.8,50"], port=port
+                )
             )
             self.assertFalse(played_event.wait(timeout=0.15))
             self.assertEqual(len(played), 1)
@@ -493,14 +535,18 @@ class DaemonHttpTest(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertEqual(json.loads(ctrl_raw)["controls"]["gain_override"], 0.75)
             self.assertTrue(
-                beep.send_to_daemon(["--root", "440", "--pan=0", "--muffle=0", "--ticks=0", "--", "0,0.8,50"], port=port)
+                beep.send_to_daemon(
+                    ["--root", "440", "--pan=0", "--muffle=0", "--ticks=0", "--", "0,0.8,50"], port=port
+                )
             )
             self.assertTrue(played_event.wait(timeout=2.0))
             self.assertEqual(len(played), 2)
             self.assertAlmostEqual(float(np.max(np.abs(played[1]))), 0.75, places=4)
 
             played_event.clear()
-            st, play_res = self._http("POST", port, "/api/play", {"melody": "question", "use_mic": False, "timbre": "marimba"})
+            st, play_res = self._http(
+                "POST", port, "/api/play", {"melody": "question", "use_mic": False, "timbre": "marimba"}
+            )
             self.assertEqual(st, 200)
             self.assertTrue(json.loads(play_res)["ok"])
             self.assertTrue(played_event.wait(timeout=2.0))
@@ -528,7 +574,9 @@ class DaemonHttpTest(unittest.TestCase):
     def test_dashboard_play_spatial_reaches_playback(self):
         with self.running_daemon() as (port, _token, _played, played_event):
             st, _ = self._http(
-                "POST", port, "/api/play",
+                "POST",
+                port,
+                "/api/play",
                 {"notes": "0,0.8,50", "use_mic": False, "pan": -0.5, "muffle": 0.7, "ticks": 2},
             )
             self.assertEqual(st, 200)
@@ -536,9 +584,17 @@ class DaemonHttpTest(unittest.TestCase):
             self.assertEqual(self.spatial_calls[-1][0], (-0.5, 0.7, 2))
 
     def test_port_audio_error_reinitializes_and_retries(self):
-        with mock.patch.object(daemon.sd, "_terminate") as term, mock.patch.object(daemon.sd, "_initialize") as init, \
-                mock.patch.object(haptics, "tap") as tap, \
-                self.running_daemon(play_errors=[daemon.sd.PortAudioError("device lost")]) as (port, _token, played, played_event):
+        with (
+            mock.patch.object(daemon.sd, "_terminate") as term,
+            mock.patch.object(daemon.sd, "_initialize") as init,
+            mock.patch.object(haptics, "tap") as tap,
+            self.running_daemon(play_errors=[daemon.sd.PortAudioError("device lost")]) as (
+                port,
+                _token,
+                played,
+                played_event,
+            ),
+        ):
             self.assertTrue(beep.send_to_daemon(["--root", "440", "--ticks=2", "--", "0,0.8,50"], port=port))
             self.assertTrue(played_event.wait(timeout=2.0))
             self.assertEqual(len(played), 1)
@@ -583,11 +639,15 @@ class DaemonHttpTest(unittest.TestCase):
             return not stop()
 
         requests = (("11,5", "0,0.8,50"), ("12,5", "0,0.8,50 4,0.8,50"), ("13,7", "0,0.8,50 4,0.8,50 7,0.8,50"))
-        with mock.patch.object(hostwin, "parent_map", return_value={}), \
-                mock.patch.object(hostwin, "_alive", side_effect=lambda line, i, _p: line[i] in (5, 7)), \
-                self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event):
+        with (
+            mock.patch.object(hostwin, "parent_map", return_value={}),
+            mock.patch.object(hostwin, "_alive", side_effect=lambda line, i, _p: line[i] in (5, 7)),
+            self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event),
+        ):
             for lineage, notes in requests:
-                self._http("POST", port, "/api/play", {"argv": [f"--lineage={lineage}", "--wait-idle", "--", *notes.split()]})
+                self._http(
+                    "POST", port, "/api/play", {"argv": [f"--lineage={lineage}", "--wait-idle", "--", *notes.split()]}
+                )
                 if lineage != "13,7":
                     self.assertTrue(waiting.wait(2.0))
                     waiting.clear()
@@ -611,14 +671,18 @@ class DaemonHttpTest(unittest.TestCase):
                     return False
             return not stop()
 
-        with mock.patch.object(hostwin, "parent_map", return_value={}), \
-                mock.patch.object(hostwin, "_alive", side_effect=lambda line, i, _p: line[i] in (5, 7)), \
-                mock.patch.object(audio.MicRing, "ensure_stream", return_value=False) as ensure_stream, \
-                self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event):
+        with (
+            mock.patch.object(hostwin, "parent_map", return_value={}),
+            mock.patch.object(hostwin, "_alive", side_effect=lambda line, i, _p: line[i] in (5, 7)),
+            mock.patch.object(audio.MicRing, "ensure_stream", return_value=False) as ensure_stream,
+            self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event),
+        ):
             self._http("POST", port, "/api/play", {"argv": ["--lineage=11,5", "--wait-idle", "--", "0,0.8,50"]})
             self.assertTrue(waiting.wait(2.0))
             self._http("POST", port, "/api/play", {"argv": ["--lineage=12,7", "--mic", "--", "0,0.8,50", "4,0.8,50"]})
-            self._http("POST", port, "/api/play", {"argv": ["--lineage=13,7", "--", "0,0.8,50", "4,0.8,50", "7,0.8,50"]})
+            self._http(
+                "POST", port, "/api/play", {"argv": ["--lineage=13,7", "--", "0,0.8,50", "4,0.8,50", "7,0.8,50"]}
+            )
             quiet.set()
             deadline = time.monotonic() + 2.0
             while len(played) < 2 and time.monotonic() < deadline:
@@ -681,12 +745,16 @@ class DaemonHttpTest(unittest.TestCase):
                             return False
                     return not stop()
 
-                with mock.patch.object(audio.MicRing, "resolve_for_args", return_value=(440, 0.25, "sine")), \
-                        mock.patch.object(audio.MicRing, "recent_gain", return_value=0.8) as auto_gain, \
-                        self.running_daemon(typing_wait=typing_wait) as (port, token, played, played_event):
+                with (
+                    mock.patch.object(audio.MicRing, "resolve_for_args", return_value=(440, 0.25, "sine")),
+                    mock.patch.object(audio.MicRing, "recent_gain", return_value=0.8) as auto_gain,
+                    self.running_daemon(typing_wait=typing_wait) as (port, token, played, played_event),
+                ):
                     auth = {"X-Conso-Token": token}
                     self._http("POST", port, "/api/controls", {"gain_override": 0.9}, auth)
-                    self._http("POST", port, "/api/play", {"argv": ["--mic", "--wait-idle", "--", *beep.MELODIES["done"]]})
+                    self._http(
+                        "POST", port, "/api/play", {"argv": ["--mic", "--wait-idle", "--", *beep.MELODIES["done"]]}
+                    )
                     self.assertTrue(waiting.wait(2.0))
                     auto_gain.assert_not_called()
                     st, _ = self._http("POST", port, "/api/controls", {"gain_override": override}, auth)
@@ -709,8 +777,10 @@ class DaemonHttpTest(unittest.TestCase):
                     return False
             return not stop()
 
-        with mock.patch.object(daemon, "DAEMON_IDLE_S", 0.5), \
-                self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event):
+        with (
+            mock.patch.object(daemon, "DAEMON_IDLE_S", 0.5),
+            self.running_daemon(typing_wait=typing_wait) as (port, _token, played, played_event),
+        ):
             self._http("POST", port, "/api/play", {"argv": ["--wait-idle", "--", *beep.MELODIES["done"]]})
             self.assertTrue(waiting.wait(2.0))
             time.sleep(0.7)
@@ -787,8 +857,10 @@ class DaemonHttpTest(unittest.TestCase):
                 with lock:
                     active -= 1
 
-        with self.running_daemon() as (port, _token, _played, _ev), \
-                mock.patch.object(audio.sd, "play", side_effect=blocking_play):
+        with (
+            self.running_daemon() as (port, _token, _played, _ev),
+            mock.patch.object(audio.sd, "play", side_effect=blocking_play),
+        ):
             self._http("POST", port, "/api/play", first_payload)
             self.assertTrue(first_started.wait(2.0))
             self._http("POST", port, "/api/play", second_payload)
@@ -830,9 +902,11 @@ class DaemonHttpTest(unittest.TestCase):
             self.assertTrue(state.idle_expired())
 
     def test_daemon_without_wait_idle_or_status_does_not_init_typing_idle(self):
-        with mock.patch.object(typing_idle, "_idle_source", None), \
-                mock.patch.object(typing_idle, "_platform_idle_seconds", return_value=lambda: 10.0) as init, \
-                self.running_daemon(notes=["0,0.8,50"]) as (_port, _token, _played, played_event):
+        with (
+            mock.patch.object(typing_idle, "_idle_source", None),
+            mock.patch.object(typing_idle, "_platform_idle_seconds", return_value=lambda: 10.0) as init,
+            self.running_daemon(notes=["0,0.8,50"]) as (_port, _token, _played, played_event),
+        ):
             self.assertTrue(played_event.wait(2.0))
         init.assert_not_called()
 
@@ -843,10 +917,13 @@ class DaemonHttpTest(unittest.TestCase):
                 args = parser.parse_args(["--listen", "--root", "440", *flags, "--", "0,0.8,50"])
                 holder = daemon._DaemonHTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
                 try:
-                    with mock.patch.object(audio, "play_notes") as play, \
-                            mock.patch.object(daemon, "wait_for_idle", return_value=True) as wait:
-                        rc = daemon.serve(args, parser.parse_args, lambda req: (0.25, 0.0, 0), beep.MELODIES,
-                                          port=holder.server_port)
+                    with (
+                        mock.patch.object(audio, "play_notes") as play,
+                        mock.patch.object(daemon, "wait_for_idle", return_value=True) as wait,
+                    ):
+                        rc = daemon.serve(
+                            args, parser.parse_args, lambda req: (0.25, 0.0, 0), beep.MELODIES, port=holder.server_port
+                        )
                         self.assertTrue(play.call_args.kwargs["before_play"]())
                 finally:
                     holder.server_close()
@@ -886,10 +963,12 @@ class DispatchPlayTest(unittest.TestCase):
         for flags, waits in (([], 0), (["--wait-idle"], 1)):
             with self.subTest(flags=flags):
                 args = beep.build_arg_parser().parse_args(["--sync", "--root", "440", *flags, "--", "0,0.8,50"])
-                with mock.patch("conso_beep.typing_idle.wait_for_idle", return_value=True) as wait, \
-                        mock.patch.object(audio, "resolve_mic", return_value=(440, 0.25, "sine")), \
-                        mock.patch.object(audio, "play_notes") as play, \
-                        mock.patch("conso_beep.haptics.tap") as tap:
+                with (
+                    mock.patch("conso_beep.typing_idle.wait_for_idle", return_value=True) as wait,
+                    mock.patch.object(audio, "resolve_mic", return_value=(440, 0.25, "sine")),
+                    mock.patch.object(audio, "play_notes") as play,
+                    mock.patch("conso_beep.haptics.tap") as tap,
+                ):
                     beep.dispatch_play(args, (0, 0, 2), args.notes)
                     self.assertTrue(play.call_args.kwargs["before_play"]())
                 self.assertEqual(wait.call_count, waits)
@@ -899,9 +978,11 @@ class DispatchPlayTest(unittest.TestCase):
         args = beep.build_arg_parser().parse_args(["--sync", "--root", "440", "--", "0,0.8,50"])
         saved = sys.modules.pop("conso_beep.typing_idle", None)
         try:
-            with mock.patch.object(audio, "resolve_mic", return_value=(440, 0.25, "sine")), \
-                    mock.patch.object(audio, "play_notes") as play, \
-                    mock.patch("conso_beep.haptics.tap"):
+            with (
+                mock.patch.object(audio, "resolve_mic", return_value=(440, 0.25, "sine")),
+                mock.patch.object(audio, "play_notes") as play,
+                mock.patch("conso_beep.haptics.tap"),
+            ):
                 beep.dispatch_play(args, (0, 0, 0), args.notes)
                 self.assertTrue(play.call_args.kwargs["before_play"]())
             self.assertNotIn("conso_beep.typing_idle", sys.modules)
@@ -911,8 +992,10 @@ class DispatchPlayTest(unittest.TestCase):
 
     def test_play_argv_wait_idle_and_lineage_parent_pid(self):
         parser = beep.build_arg_parser()
-        with mock.patch.object(beep.os, "getppid", return_value=77), \
-                mock.patch.object(hostwin, "lineage", return_value=[77, 10]) as host_lineage:
+        with (
+            mock.patch.object(beep.os, "getppid", return_value=77),
+            mock.patch.object(hostwin, "lineage", return_value=[77, 10]) as host_lineage,
+        ):
             self.assertEqual(beep.lineage(), [77, 10])
         host_lineage.assert_called_once_with(77)
 
@@ -930,16 +1013,31 @@ class DispatchPlayTest(unittest.TestCase):
         with mock.patch.object(beep, "lineage", return_value=[42, 7]):
             expected = ["--listen", *beep.play_argv(args, placement, args.notes)]
             self.assertIn("--lineage=42,7", expected)
-            for status in (None, 500):
-                with mock.patch.object(beep, "http_post_json", return_value=(status, None)), \
-                        mock.patch.object(beep, "spawn_detached") as spawn:
-                    beep.dispatch_play(args, placement, args.notes)
-                spawn.assert_called_once_with(expected)
-
-            with mock.patch.object(beep, "http_post_json", return_value=(200, {"ok": True})), \
-                    mock.patch.object(beep, "spawn_detached") as spawn:
+            with (
+                mock.patch.object(beep.socket, "create_connection", side_effect=ConnectionRefusedError),
+                mock.patch.object(beep, "spawn_detached") as spawn,
+            ):
                 beep.dispatch_play(args, placement, args.notes)
+            spawn.assert_called_once_with(expected)
+
+            conn = mock.MagicMock()
+            conn.__enter__.return_value = conn
+            conn.recv.side_effect = TimeoutError
+            with (
+                mock.patch.object(beep.socket, "create_connection", return_value=conn),
+                mock.patch.object(beep, "spawn_detached") as spawn,
+            ):
+                beep.dispatch_play(args, placement, args.notes)
+            conn.sendall.assert_called_once()
             spawn.assert_not_called()
+
+            for status in (None, 500, 200):
+                with (
+                    mock.patch.object(beep, "http_post_json", return_value=(status, None)),
+                    mock.patch.object(beep, "spawn_detached") as spawn,
+                ):
+                    beep.dispatch_play(args, placement, args.notes)
+                spawn.assert_not_called()
 
     def test_port_flag_and_env_validation_and_forwarding(self):
         parser = beep.build_arg_parser()
@@ -948,8 +1046,7 @@ class DispatchPlayTest(unittest.TestCase):
                 with self.assertRaises(SystemExit) as ctx:
                     parser.parse_args(["--port", bad, "--", "0,0.8,50"])
             self.assertEqual(ctx.exception.code, 1)
-            with mock.patch.dict("os.environ", {"CONSO_BEEP_PORT": bad}), \
-                    contextlib.redirect_stderr(io.StringIO()):
+            with mock.patch.dict("os.environ", {"CONSO_BEEP_PORT": bad}), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as ctx:
                     beep.main(["--", "0,0.8,50"])
             self.assertEqual(ctx.exception.code, 1)
@@ -962,8 +1059,10 @@ class DispatchPlayTest(unittest.TestCase):
         placement = (0.0, 0.0, 0)
         with mock.patch.object(beep, "lineage", return_value=[42]):
             expected = beep.play_argv(args, placement, args.notes)
-            with mock.patch.object(beep, "http_post_json", return_value=(None, None)) as post, \
-                    mock.patch.object(beep, "spawn_detached") as spawn:
+            with (
+                mock.patch.object(beep, "http_post_json", side_effect=ConnectionRefusedError) as post,
+                mock.patch.object(beep, "spawn_detached") as spawn,
+            ):
                 beep.dispatch_play(args, placement, args.notes, port=51234)
             self.assertEqual(post.call_args.kwargs["port"], 51234)
             spawn.assert_called_once_with(["--listen", "--port=51234", *expected])
@@ -973,9 +1072,11 @@ class DispatchPlayTest(unittest.TestCase):
         self.assertEqual(serve.call_args.kwargs["port"], 51234)
 
     def test_main_scans_process_table_once_for_spatial_and_lineage(self):
-        with mock.patch.object(hostwin, "parent_map", return_value={77: 10}) as parent_map, \
-                mock.patch.object(spatial, "detect_spatial", return_value=(0.0, 0.0, 0, "ok")) as detect, \
-                mock.patch.object(beep, "dispatch_play") as dispatch:
+        with (
+            mock.patch.object(hostwin, "parent_map", return_value={77: 10}) as parent_map,
+            mock.patch.object(spatial, "detect_spatial", return_value=(0.0, 0.0, 0, "ok")) as detect,
+            mock.patch.object(beep, "dispatch_play") as dispatch,
+        ):
             self.assertEqual(beep.main(["--", "0,0.8,50"]), 0)
         parent_map.assert_called_once_with()
         self.assertEqual(detect.call_args.kwargs["parents"], {77: 10})
@@ -1018,8 +1119,10 @@ class HostWindowTest(unittest.TestCase):
 
     def test_anchor_skips_dead_and_reused_pids(self):
         parents = {12: 99, 5: 1, 7: 1}
-        with mock.patch.object(hostwin.sys, "platform", "win32"), \
-                mock.patch.object(hostwin, "parent_map", return_value=parents):
+        with (
+            mock.patch.object(hostwin.sys, "platform", "win32"),
+            mock.patch.object(hostwin, "parent_map", return_value=parents),
+        ):
             self.assertEqual(hostwin.anchors([[11, 12, 5], [8, 7], [3]]), [5, 7, None])
 
     def test_posix_alive_handles_dead_eperm_and_overflow(self):
@@ -1030,23 +1133,30 @@ class HostWindowTest(unittest.TestCase):
                 raise PermissionError
             if pid == 13:
                 raise OverflowError
-        with mock.patch.object(hostwin.sys, "platform", "linux"), \
-                mock.patch.object(hostwin.os, "kill", side_effect=fake_kill), \
-                mock.patch.object(hostwin, "parent_map", side_effect=AssertionError):
+
+        with (
+            mock.patch.object(hostwin.sys, "platform", "linux"),
+            mock.patch.object(hostwin.os, "kill", side_effect=fake_kill),
+            mock.patch.object(hostwin, "parent_map", side_effect=AssertionError),
+        ):
             self.assertEqual(hostwin.anchors([[11, 12, 5], [13, 7], [11, 13]]), [12, 7, None])
 
     def test_posix_parent_map_parses_ps_and_falls_back(self):
         out = "    1     0\n  123     1\n\n  456   123 extra\n  789   123\n"
         result = mock.Mock(stdout=out)
-        with mock.patch.object(hostwin.sys, "platform", "darwin"), \
-                mock.patch.object(hostwin.subprocess, "run", return_value=result) as run:
+        with (
+            mock.patch.object(hostwin.sys, "platform", "darwin"),
+            mock.patch.object(hostwin.subprocess, "run", return_value=result) as run,
+        ):
             self.assertEqual(hostwin.parent_map(), {1: 0, 123: 1, 789: 123})
             self.assertEqual(run.call_args.args[0], ["ps", "-A", "-o", "pid=,ppid="])
             self.assertEqual(run.call_args.kwargs["timeout"], hostwin.PS_TIMEOUT_S)
             self.assertEqual(hostwin.lineage(789), [789, 123])
         for exc in (FileNotFoundError(), hostwin.subprocess.TimeoutExpired("ps", 0.3)):
-            with mock.patch.object(hostwin.sys, "platform", "linux"), \
-                    mock.patch.object(hostwin.subprocess, "run", side_effect=exc):
+            with (
+                mock.patch.object(hostwin.sys, "platform", "linux"),
+                mock.patch.object(hostwin.subprocess, "run", side_effect=exc),
+            ):
                 self.assertEqual(hostwin.parent_map(), {})
 
     def test_lineage_flag_drops_invalid_pids(self):
@@ -1057,8 +1167,10 @@ class HostWindowTest(unittest.TestCase):
         windows = [(1, 99, "Firefox", "foo"), (2, 30, "Terminal", "foo"), (3, 77, "Code", "foo - Code")]
         with mock.patch.object(hostwin, "parent_map", return_value={40: 30, 30: 1}):
             self.assertEqual(hostwin.find_host(windows, "/work/foo", pid=40), 2)
-        with mock.patch.object(hostwin, "parent_map", return_value={}), \
-                mock.patch.dict("os.environ", {"TERM_PROGRAM": "vscode"}):
+        with (
+            mock.patch.object(hostwin, "parent_map", return_value={}),
+            mock.patch.dict("os.environ", {"TERM_PROGRAM": "vscode"}),
+        ):
             self.assertEqual(hostwin.find_host(windows, "/work/foo", pid=40), 3)
 
     def test_monitor_of_uses_largest_overlap(self):
@@ -1083,34 +1195,54 @@ class MacBackendTest(unittest.TestCase):
         self.assertEqual(spatial_mac.space_delta(self.SPACES, [55]), (None, None))
 
     def test_detect_pans_right_and_muffles_other_space(self):
-        window = {"kCGWindowNumber": 8, "kCGWindowOwnerPID": 30, "kCGWindowOwnerName": "Terminal",
-                  "kCGWindowLayer": 0, "kCGWindowBounds": {"X": 2000, "Y": 10, "Width": 800, "Height": 600}}
+        window = {
+            "kCGWindowNumber": 8,
+            "kCGWindowOwnerPID": 30,
+            "kCGWindowOwnerName": "Terminal",
+            "kCGWindowLayer": 0,
+            "kCGWindowBounds": {"X": 2000, "Y": 10, "Width": 800, "Height": 600},
+        }
         tiny = dict(window, kCGWindowNumber=9, kCGWindowBounds={"X": 0, "Y": 0, "Width": 10, "Height": 10})
-        with mock.patch("conso_beep.macos.window_list", return_value=[tiny, window]), \
-                mock.patch("conso_beep.macos.displays", return_value=SIDE_BY_SIDE), \
-                mock.patch("conso_beep.macos.managed_spaces", return_value=self.SPACES), \
-                mock.patch("conso_beep.macos.window_spaces", return_value=[4]) as spaces, \
-                mock.patch("conso_beep.macos.tab_groups", return_value=[]), \
-                mock.patch.object(hostwin, "parent_map", return_value={}):
+        with (
+            mock.patch("conso_beep.macos.window_list", return_value=[tiny, window]),
+            mock.patch("conso_beep.macos.displays", return_value=SIDE_BY_SIDE),
+            mock.patch("conso_beep.macos.managed_spaces", return_value=self.SPACES),
+            mock.patch("conso_beep.macos.window_spaces", return_value=[4]) as spaces,
+            mock.patch("conso_beep.macos.tab_groups", return_value=[]),
+            mock.patch.object(hostwin, "parent_map", return_value={}),
+        ):
             self.assertEqual(spatial_mac.detect("/x"), (1.0, 0.70, 1, "desktop +1"))
         spaces.assert_called_once_with(8)
 
     def test_detect_merged_tabs(self):
         titles = ["notes", "fode", "marketing", "discovery"]
-        tabs = [{"kCGWindowNumber": 20 + i, "kCGWindowOwnerPID": 30, "kCGWindowOwnerName": "Cursor",
-                 "kCGWindowName": t, "kCGWindowLayer": 0,
-                 "kCGWindowBounds": {"X": 2000, "Y": 0, "Width": 900, "Height": 700}} for i, t in enumerate(titles)]
+        tabs = [
+            {
+                "kCGWindowNumber": 20 + i,
+                "kCGWindowOwnerPID": 30,
+                "kCGWindowOwnerName": "Cursor",
+                "kCGWindowName": t,
+                "kCGWindowLayer": 0,
+                "kCGWindowBounds": {"X": 2000, "Y": 0, "Width": 900, "Height": 700},
+            }
+            for i, t in enumerate(titles)
+        ]
         tabs[0].update(kCGWindowIsOnscreen=True, kCGWindowBounds={"X": 100, "Y": 100, "Width": 800, "Height": 600})
         groups = mock.Mock(return_value=[["other"], titles])
 
         def detect(cwd, front_space: int | None = 3):
-            with mock.patch("conso_beep.macos.window_list", return_value=tabs), \
-                    mock.patch("conso_beep.macos.displays", return_value=SIDE_BY_SIDE), \
-                    mock.patch("conso_beep.macos.managed_spaces", return_value=self.SPACES), \
-                    mock.patch("conso_beep.macos.window_spaces", side_effect=lambda wid: [front_space] if wid == 20 and front_space else []), \
-                    mock.patch("conso_beep.macos.tab_groups", groups), \
-                    mock.patch.object(hostwin, "parent_map", return_value={}), \
-                    mock.patch.dict("os.environ", {"TERM_PROGRAM": "vscode"}):
+            with (
+                mock.patch("conso_beep.macos.window_list", return_value=tabs),
+                mock.patch("conso_beep.macos.displays", return_value=SIDE_BY_SIDE),
+                mock.patch("conso_beep.macos.managed_spaces", return_value=self.SPACES),
+                mock.patch(
+                    "conso_beep.macos.window_spaces",
+                    side_effect=lambda wid: [front_space] if wid == 20 and front_space else [],
+                ),
+                mock.patch("conso_beep.macos.tab_groups", groups),
+                mock.patch.object(hostwin, "parent_map", return_value={}),
+                mock.patch.dict("os.environ", {"TERM_PROGRAM": "vscode"}),
+            ):
                 return spatial_mac.detect(cwd)
 
         self.assertEqual(detect("/w/notes"), (-1.0, 0.0, 0, "monitor 1/2, tab 1/4 [notes]"))
@@ -1133,7 +1265,7 @@ class LinuxBackendTest(unittest.TestCase):
     def test_desktop_delta(self):
         self.assertEqual(spatial_linux.desktop_delta(2, 2), (0, True))
         self.assertEqual(spatial_linux.desktop_delta(spatial_linux.STICKY_DESKTOP, 0), (0, True))
-        self.assertEqual(spatial_linux.desktop_delta(2 ** 64 - 1, 0), (0, True))
+        self.assertEqual(spatial_linux.desktop_delta(2**64 - 1, 0), (0, True))
         self.assertEqual(spatial_linux.desktop_delta(0, 2), (-2, False))
         self.assertEqual(spatial_linux.desktop_delta(5, 1, {5}), (0, True))
         self.assertEqual(spatial_linux.desktop_delta(-98, 1), (None, False))
@@ -1142,16 +1274,37 @@ class LinuxBackendTest(unittest.TestCase):
 
     def detect_sway(self, window, workspaces):
         name, num = window
-        tree = {"type": "root", "nodes": [{"type": "output", "name": "R", "nodes": [
-            {"type": "workspace", "name": name, "num": num,
-             "nodes": [{"id": 11, "pid": 30, "app_id": "foot", "name": "foo"}]}]}]}
-        outputs = [{"name": n, "active": True, "rect": {"x": left, "y": t, "width": r - left, "height": b - t}}
-                   for n, left, t, r, b in SIDE_BY_SIDE]
-        replies = {"get_tree": tree, "get_outputs": outputs,
-                   "get_workspaces": [{"name": n, "num": k, "focused": f, "visible": v} for n, k, f, v in workspaces]}
-        with mock.patch.dict("os.environ", {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/s"}), \
-                mock.patch.object(spatial_linux, "_ipc", side_effect=lambda *cmd: replies[cmd[-1]]), \
-                mock.patch.object(hostwin, "parent_map", return_value={}):
+        tree = {
+            "type": "root",
+            "nodes": [
+                {
+                    "type": "output",
+                    "name": "R",
+                    "nodes": [
+                        {
+                            "type": "workspace",
+                            "name": name,
+                            "num": num,
+                            "nodes": [{"id": 11, "pid": 30, "app_id": "foot", "name": "foo"}],
+                        }
+                    ],
+                }
+            ],
+        }
+        outputs = [
+            {"name": n, "active": True, "rect": {"x": left, "y": t, "width": r - left, "height": b - t}}
+            for n, left, t, r, b in SIDE_BY_SIDE
+        ]
+        replies = {
+            "get_tree": tree,
+            "get_outputs": outputs,
+            "get_workspaces": [{"name": n, "num": k, "focused": f, "visible": v} for n, k, f, v in workspaces],
+        }
+        with (
+            mock.patch.dict("os.environ", {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/s"}),
+            mock.patch.object(spatial_linux, "_ipc", side_effect=lambda *cmd: replies[cmd[-1]]),
+            mock.patch.object(hostwin, "parent_map", return_value={}),
+        ):
             return spatial_linux.detect("/work/foo")
 
     def test_sway(self):
@@ -1164,24 +1317,41 @@ class LinuxBackendTest(unittest.TestCase):
         self.assertEqual(self.detect_sway(("mail", -1), named), (0.6, 0.0, 0, "monitor 2/2"))
 
     def test_hyprland(self):
-        clients = [{"address": "0xa", "pid": 30, "class": "kitty", "title": "foo", "monitor": 0,
-                    "workspace": {"id": 2}}]
-        monitors = [{"id": 0, "x": 0, "y": 0, "width": 3840, "height": 2160, "scale": 2.0,
-                     "activeWorkspace": {"id": 2}, "focused": True},
-                    {"id": 1, "x": 1920, "y": 0, "width": 1920, "height": 1080, "activeWorkspace": {"id": 5}}]
+        clients = [
+            {"address": "0xa", "pid": 30, "class": "kitty", "title": "foo", "monitor": 0, "workspace": {"id": 2}}
+        ]
+        monitors = [
+            {
+                "id": 0,
+                "x": 0,
+                "y": 0,
+                "width": 3840,
+                "height": 2160,
+                "scale": 2.0,
+                "activeWorkspace": {"id": 2},
+                "focused": True,
+            },
+            {"id": 1, "x": 1920, "y": 0, "width": 1920, "height": 1080, "activeWorkspace": {"id": 5}},
+        ]
         replies = {"clients": clients, "monitors": monitors}
         env = {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "", "HYPRLAND_INSTANCE_SIGNATURE": "x"}
-        with mock.patch.dict("os.environ", env), \
-                mock.patch.object(spatial_linux, "_ipc", side_effect=lambda *cmd: replies[cmd[-1]]), \
-                mock.patch.object(hostwin, "parent_map", return_value={}):
+        with (
+            mock.patch.dict("os.environ", env),
+            mock.patch.object(spatial_linux, "_ipc", side_effect=lambda *cmd: replies[cmd[-1]]),
+            mock.patch.object(hostwin, "parent_map", return_value={}),
+        ):
             self.assertEqual(spatial_linux.detect("/work/foo"), (-0.6, 0.0, 0, "monitor 1/2"))
 
     def test_x11(self):
         class FakeDisplay:
             root = 1
             mapped = False
-            props = {(1, "_NET_CLIENT_LIST"): [7], (7, "_NET_WM_PID"): [30], (7, "_NET_WM_DESKTOP"): [0],
-                     (1, "_NET_CURRENT_DESKTOP"): [1]}
+            props = {
+                (1, "_NET_CLIENT_LIST"): [7],
+                (7, "_NET_WM_PID"): [30],
+                (7, "_NET_WM_DESKTOP"): [0],
+                (1, "_NET_CURRENT_DESKTOP"): [1],
+            }
 
             def __enter__(self):
                 return self
@@ -1204,14 +1374,16 @@ class LinuxBackendTest(unittest.TestCase):
             def monitors(self):
                 return SIDE_BY_SIDE
 
-        with mock.patch.dict("os.environ", {"WAYLAND_DISPLAY": "", "DISPLAY": ":0"}), \
-                mock.patch("conso_beep.x11.Display", FakeDisplay), \
-                mock.patch.object(hostwin, "parent_map", return_value={}):
+        with (
+            mock.patch.dict("os.environ", {"WAYLAND_DISPLAY": "", "DISPLAY": ":0"}),
+            mock.patch("conso_beep.x11.Display", FakeDisplay),
+            mock.patch.object(hostwin, "parent_map", return_value={}),
+        ):
             self.assertEqual(spatial_linux.detect("/work/foo"), (-1.0, 0.70, 1, "desktop -1"))
             FakeDisplay.mapped = True
             self.assertEqual(spatial_linux.detect("/work/foo")[:3], (-0.6, 0.0, 0))
             FakeDisplay.mapped = False
-            FakeDisplay.props[(7, "_NET_WM_DESKTOP")] = [2 ** 64 - 1]
+            FakeDisplay.props[(7, "_NET_WM_DESKTOP")] = [2**64 - 1]
             self.assertEqual(spatial_linux.detect("/work/foo")[:3], (-0.6, 0.0, 0))
 
     def test_ipc_calls_fit_detect_timeout(self):
@@ -1219,21 +1391,25 @@ class LinuxBackendTest(unittest.TestCase):
         self.assertLess(worst, spatial.DETECT_TIMEOUT_S * 0.9)
 
     def test_unsupported_wayland_and_backend_errors_fall_back(self):
-        with mock.patch.dict("os.environ", {"WAYLAND_DISPLAY": "wayland-0", "SWAYSOCK": "",
-                                            "HYPRLAND_INSTANCE_SIGNATURE": ""}):
+        with mock.patch.dict(
+            "os.environ", {"WAYLAND_DISPLAY": "wayland-0", "SWAYSOCK": "", "HYPRLAND_INSTANCE_SIGNATURE": ""}
+        ):
             self.assertEqual(spatial_linux.detect(None)[:3], (0.0, 0.0, 0))
-        with mock.patch.object(spatial.sys, "platform", "linux"), \
-                mock.patch.object(spatial_linux, "detect", side_effect=OSError):
+        with (
+            mock.patch.object(spatial.sys, "platform", "linux"),
+            mock.patch.object(spatial_linux, "detect", side_effect=OSError),
+        ):
             self.assertEqual(spatial.detect_spatial("/x"), (0.0, 0.0, 0, "fallback"))
 
 
 class HapticsTest(unittest.TestCase):
     def test_taps_follow_gate(self):
         hits = []
-        with mock.patch.object(haptics, "actuator", return_value=lambda: hits.append(1)), \
-                mock.patch.object(haptics.threading, "Thread",
-                                  side_effect=lambda target, daemon: mock.Mock(start=target)), \
-                mock.patch.object(haptics.time, "sleep"):
+        with (
+            mock.patch.object(haptics, "actuator", return_value=lambda: hits.append(1)),
+            mock.patch.object(haptics.threading, "Thread", side_effect=lambda target, daemon: mock.Mock(start=target)),
+            mock.patch.object(haptics.time, "sleep"),
+        ):
             self.assertFalse(haptics.with_taps(lambda: False, 3)())
             self.assertTrue(haptics.with_taps(lambda: True, 3)())
             self.assertTrue(haptics.with_taps(lambda: True, 0)())
