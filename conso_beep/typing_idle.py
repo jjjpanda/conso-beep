@@ -17,7 +17,7 @@ RESCAN_S = 1.0
 
 def required_pause(waited_s):
     steps = max(0.0, waited_s) // RELAX_EVERY_S
-    return max(MIN_TYPING_IDLE_S, TYPING_IDLE_S * 0.5 ** steps)
+    return max(MIN_TYPING_IDLE_S, TYPING_IDLE_S * 0.5**steps)
 
 
 def _windows_idle_seconds():

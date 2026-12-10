@@ -11,25 +11,29 @@ if sys.platform == "win32":
     import uuid
     import winreg
 
-    _STOP_PROCS = frozenset({
-        "explorer.exe",
-        "services.exe",
-        "svchost.exe",
-        "wininit.exe",
-        "winlogon.exe",
-        "csrss.exe",
-        "smss.exe",
-        "sihost.exe",
-        "system",
-        "idle",
-    })
-    _VSCODE_EXES = frozenset({
-        "code.exe",
-        "code - insiders.exe",
-        "cursor.exe",
-        "windsurf.exe",
-        "codium.exe",
-    })
+    _STOP_PROCS = frozenset(
+        {
+            "explorer.exe",
+            "services.exe",
+            "svchost.exe",
+            "wininit.exe",
+            "winlogon.exe",
+            "csrss.exe",
+            "smss.exe",
+            "sihost.exe",
+            "system",
+            "idle",
+        }
+    )
+    _VSCODE_EXES = frozenset(
+        {
+            "code.exe",
+            "code - insiders.exe",
+            "cursor.exe",
+            "windsurf.exe",
+            "codium.exe",
+        }
+    )
     _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
     _GW_OWNER = 4
     _GWL_EXSTYLE = -20
@@ -152,11 +156,7 @@ if sys.platform == "win32":
         return procs
 
     def parents_from(procs: dict[int, tuple[int, str]]) -> dict[int, int]:
-        return {
-            pid: ppid
-            for pid, (ppid, exe) in procs.items()
-            if exe.lower() not in _STOP_PROCS
-        }
+        return {pid: ppid for pid, (ppid, exe) in procs.items() if exe.lower() not in _STOP_PROCS}
 
     def _window_class(hwnd: int) -> str:
         buf = ctypes.create_unicode_buffer(256)
@@ -187,13 +187,12 @@ if sys.platform == "win32":
         _user32.EnumWindows(_WNDENUMPROC(cb), 0)
         return windows
 
-    def _match_ancestor_hwnd(
-        start_pid: int,
-        parents: dict[int, int],
+    def _match_chain_hwnd(
+        chain: list[int],
         by_pid: dict[int, list[tuple[int, str]]],
         cwd: str | pathlib.Path | None,
     ) -> int | None:
-        for pid in hostwin.ancestor_chain(start_pid, parents):
+        for pid in chain:
             if pid in by_pid:
                 hwnd = pick_best_window(by_pid[pid], cwd)
                 if hwnd is not None:
@@ -201,42 +200,49 @@ if sys.platform == "win32":
         return None
 
     def _console_host_hwnd(
-        parents: dict[int, int],
+        parents: dict[int, int] | None,
         by_pid: dict[int, list[tuple[int, str]]],
         cwd: str | pathlib.Path | None,
+        con_hwnd: int | None = None,
     ) -> int | None:
-        con_hwnd = _kernel32.GetConsoleWindow()
-        if not con_hwnd:
+        if con_hwnd is None:
+            con_hwnd = _kernel32.GetConsoleWindow()
+        if not con_hwnd or con_hwnd <= 0:
+            return None
+        con_pid = wt.DWORD()
+        if not _user32.GetWindowThreadProcessId(con_hwnd, ctypes.byref(con_pid)):
             return None
         if _window_class(con_hwnd) != "PseudoConsoleWindow" and _user32.IsWindowVisible(con_hwnd):
             return con_hwnd
-        con_pid = wt.DWORD()
-        _user32.GetWindowThreadProcessId(con_hwnd, ctypes.byref(con_pid))
-        return _match_ancestor_hwnd(con_pid.value, parents, by_pid, cwd)
+        if parents is None:
+            parents = parents_from(snapshot_processes())
+        return _match_chain_hwnd(hostwin.ancestor_chain(con_pid.value, parents), by_pid, cwd)
 
     def _env_host_windows(
         windows: list[tuple[int, int, str, str]],
         procs: dict[int, tuple[int, str]] | None,
+        term: str | None = None,
     ) -> list[tuple[int, str]]:
-        if os.environ.get("TERM_PROGRAM") == "vscode" or any(k.startswith("VSCODE_") for k in os.environ):
+        hint = hostwin.term_hint() if term is None else term.lower()
+        if hint == "vscode":
             if procs is None:
                 procs = snapshot_processes()
-            vsc_windows = [
-                (h, t) for h, p, _c, t in windows if procs.get(p, (0, ""))[1].lower() in _VSCODE_EXES
-            ]
+            vsc_windows = [(h, t) for h, p, _c, t in windows if procs.get(p, (0, ""))[1].lower() in _VSCODE_EXES]
             if vsc_windows:
                 return vsc_windows
-        if "WT_SESSION" in os.environ:
+        if hint == "windows_terminal":
             wt_windows = [(h, t) for h, _p, c, t in windows if c == "CASCADIA_HOSTING_WINDOW_CLASS"]
             if wt_windows:
                 return wt_windows
         return []
 
-    def _find_host_hwnd(cwd: str | pathlib.Path | None, parents: dict[int, int] | None = None) -> int | None:
-        procs = None
-        if parents is None:
-            procs = snapshot_processes()
-            parents = parents_from(procs)
+    def _find_host_hwnd(
+        cwd: str | pathlib.Path | None,
+        parents: dict[int, int] | None = None,
+        lineage: list[int] | None = None,
+        term: str | None = None,
+        console_hwnd: int | None = None,
+    ) -> int | None:
         windows = _enum_app_windows()
         if not windows:
             return None
@@ -245,10 +251,21 @@ if sys.platform == "win32":
         for hwnd, pid, _cls, title in windows:
             by_pid.setdefault(pid, []).append((hwnd, title))
 
-        hwnd = _match_ancestor_hwnd(os.getpid(), parents, by_pid, cwd) or _console_host_hwnd(parents, by_pid, cwd)
+        procs = None
+        if lineage is not None:
+            hwnd = _match_chain_hwnd(lineage, by_pid, cwd)
+            if hwnd is None and console_hwnd:
+                hwnd = _console_host_hwnd(parents, by_pid, cwd, con_hwnd=console_hwnd)
+        else:
+            if parents is None:
+                procs = snapshot_processes()
+                parents = parents_from(procs)
+            hwnd = _match_chain_hwnd(hostwin.ancestor_chain(os.getpid(), parents), by_pid, cwd) or _console_host_hwnd(
+                parents, by_pid, cwd
+            )
         if hwnd is not None:
             return hwnd
-        hinted = _env_host_windows(windows, procs)
+        hinted = _env_host_windows(windows, procs, term=term)
         return pick_best_window(hinted or [(h, t) for h, _p, _c, t in windows], cwd)
 
     def _get_monitor_pan(hwnd: int) -> tuple[float, int, int]:
@@ -353,10 +370,22 @@ if sys.platform == "win32":
                 _ole32.CoUninitialize()
 
 
-def detect(cwd: str | pathlib.Path, parents: dict[int, int] | None = None) -> tuple[float, float, int, str]:
+def console_hwnd() -> int:
+    if sys.platform != "win32":
+        return 0
+    return int(_kernel32.GetConsoleWindow() or 0)
+
+
+def detect(
+    cwd: str | pathlib.Path,
+    parents: dict[int, int] | None = None,
+    lineage: list[int] | None = None,
+    term: str | None = None,
+    console_hwnd: int | None = None,
+) -> tuple[float, float, int, str]:
     if sys.platform != "win32":
         return (0.0, 0.0, 0, "unsupported")
-    hwnd = _find_host_hwnd(cwd, parents=parents)
+    hwnd = _find_host_hwnd(cwd, parents=parents, lineage=lineage, term=term, console_hwnd=console_hwnd)
     if not hwnd:
         return (0.0, 0.0, 0, "no window")
     mon_pan, col, total = _get_monitor_pan(hwnd)

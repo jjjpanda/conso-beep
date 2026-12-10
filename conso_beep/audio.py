@@ -12,6 +12,7 @@ from .constants import (
     MAX_RECORD_SECONDS,
     MAX_ROOT_HZ,
     TIMBRES,
+    Partial,
 )
 
 SAMPLE_RATE = 44100
@@ -119,26 +120,31 @@ def supports_stereo_output():
     return True
 
 
+def reset_device():
+    sd._terminate()
+    sd._initialize()
+
+
 def bell(freq, num_samples, partials, attack_s):
     t = np.arange(num_samples) / SAMPLE_RATE
-    body = sum(w * np.sin(2 * np.pi * freq * r * t) * np.exp(-t / tau) for r, w, tau in partials)
+    body = sum(p.weight * np.sin(2 * np.pi * freq * p.ratio * t) * np.exp(-t / p.decay_s) for p in partials)
     att_n = max(1, min(num_samples, int(SAMPLE_RATE * attack_s)))
     env = np.ones(num_samples, dtype=np.float64)
     env[:att_n] = 0.5 * (1 - np.cos(np.pi * np.arange(att_n) / att_n))
     rel_n = min(num_samples, int(SAMPLE_RATE * RELEASE_S))
-    env[num_samples - rel_n:] *= 0.5 * (1 + np.cos(np.pi * np.arange(rel_n) / rel_n))
+    env[num_samples - rel_n :] *= 0.5 * (1 + np.cos(np.pi * np.arange(rel_n) / rel_n))
     return body * env
 
 
 def place(out, mono, onset, pan):
     n = min(len(mono), len(out) - onset)
     if n > 0:
-        out[onset:onset + n] += pan_stereo(mono[:n], pan)
+        out[onset : onset + n] += pan_stereo(mono[:n], pan)
 
 
 def render_phrase(root_hz, notes, timbre=DEFAULT_TIMBRE):
-    partials, attack_s, ring_s = TIMBRES.get(timbre, TIMBRES[DEFAULT_TIMBRE])
-    ring = int(SAMPLE_RATE * ring_s)
+    spec = TIMBRES.get(timbre, TIMBRES[DEFAULT_TIMBRE])
+    ring = int(SAMPLE_RATE * spec.ring_s)
     lead = int(SAMPLE_RATE * LEAD_S)
     starts = [lead + round(SAMPLE_RATE * ms * TEMPO / 1000) for ms in np.cumsum([0] + [ms for *_, ms in notes])]
     voiced = [(semi, vol, start) for (semi, vol, _), start in zip(notes, starts[:-1], strict=True) if vol > 0]
@@ -150,7 +156,7 @@ def render_phrase(root_hz, notes, timbre=DEFAULT_TIMBRE):
     spread = STEREO_SPREAD if len(voiced) > 1 else 0.0
     for k, (semi, vol, onset) in enumerate(voiced):
         freq, pan = semitone_to_hz(root_hz, semi), spread * (-1) ** k
-        place(out, vol * bell(freq, ring, partials, attack_s), onset, pan)
+        place(out, vol * bell(freq, ring, spec.partials, spec.attack_s), onset, pan)
     return out
 
 
@@ -173,7 +179,7 @@ def compute_chroma(buffer, sample_rate, fmin=CHROMA_FMIN, fmax=CHROMA_FMAX):
     if len(buffer) == 0:
         return np.zeros(12)
     buf = buffer.astype(np.float64, copy=False)
-    sig_rms = float(np.sqrt(np.mean(buf ** 2)))
+    sig_rms = float(np.sqrt(np.mean(buf**2)))
     if sig_rms < 1e-7:
         return np.zeros(12)
     buf = buf / sig_rms
@@ -269,8 +275,14 @@ def detect_quiet_region(buffer, sample_rate, default=DEFAULT_ROOT_HZ):
     return detect_quiet_freq(buffer, sample_rate, default=default), "marimba", "quietest region"
 
 
-def detect_quiet_freq(buffer, sample_rate, band=(MAX_ROOT_HZ / 2, MAX_ROOT_HZ), smooth_hz=QUIET_SMOOTH_HZ, quiet=False,
-                      default=DEFAULT_ROOT_HZ):
+def detect_quiet_freq(
+    buffer,
+    sample_rate,
+    band=(MAX_ROOT_HZ / 2, MAX_ROOT_HZ),
+    smooth_hz=QUIET_SMOOTH_HZ,
+    quiet=False,
+    default=DEFAULT_ROOT_HZ,
+):
     windowed = buffer * np.hanning(len(buffer))
     mag = np.abs(np.fft.rfft(windowed))
     freqs = np.fft.rfftfreq(len(buffer), 1 / sample_rate)
@@ -286,8 +298,8 @@ def detect_quiet_freq(buffer, sample_rate, band=(MAX_ROOT_HZ / 2, MAX_ROOT_HZ), 
         return default
 
     score = np.zeros_like(band_freqs)
-    for r, w, _ in TIMBRES["marimba"][0]:
-        score += w * np.interp(band_freqs * r, freqs, smoothed)
+    for p in TIMBRES["marimba"].partials:
+        score += p.weight * np.interp(band_freqs * p.ratio, freqs, smoothed)
     if score.max() < 1e-6:
         if not quiet:
             print(f"[beep] no signal detected; falling back to {default:g} Hz", file=sys.stderr)
@@ -327,10 +339,10 @@ MIC_ANALYZERS = {"--auto-key": detect_key, "--avoid-speech": detect_quiet_region
 def ambient_level(buffer):
     frame = int(SAMPLE_RATE * AMBIENT_FRAME_S)
     if len(buffer) < frame:
-        floor_rms = float(np.sqrt(np.mean(buffer ** 2))) if len(buffer) else 0.0
+        floor_rms = float(np.sqrt(np.mean(buffer**2))) if len(buffer) else 0.0
     else:
         frames = buffer[: len(buffer) // frame * frame].reshape(-1, frame)
-        floor_rms = float(np.percentile(np.sqrt(np.mean(frames ** 2, axis=1)), AMBIENT_PERCENTILE))
+        floor_rms = float(np.percentile(np.sqrt(np.mean(frames**2, axis=1)), AMBIENT_PERCENTILE))
     level_db = 20 * math.log10(max(floor_rms, 1e-9))
     gain = float(np.interp(level_db, AMBIENT_DB, AMBIENT_GAIN))
     return level_db, gain
@@ -384,8 +396,18 @@ def resolve_mic(args, source=record_audio, gain_override=None, timbre_override=N
     return root_hz, gain, timbre
 
 
-def play_notes(root_hz, gain, notes, pan=0.0, muffle=0.0, ticks=0, wait=True, timbre=DEFAULT_TIMBRE,
-               before_play=None, get_gain=None):
+def play_notes(
+    root_hz,
+    gain,
+    notes,
+    pan=0.0,
+    muffle=0.0,
+    ticks=0,
+    wait=True,
+    timbre=DEFAULT_TIMBRE,
+    before_play=None,
+    get_gain=None,
+):
     """Render a phrase, then check permission and resolve its gain before output."""
     audio = render_phrase(root_hz, notes, timbre=timbre)
     if audio is None:
@@ -394,10 +416,9 @@ def play_notes(root_hz, gain, notes, pan=0.0, muffle=0.0, ticks=0, wait=True, ti
     audio /= max(np.abs(audio).max(), 1e-9)
     if ticks:
         tick_s = TICK_MS / 1000
-        tick = bell(TICK_HZ, int(SAMPLE_RATE * tick_s), ((1, 1.0, tick_s / 3),), tick_s / 6)
+        tick = bell(TICK_HZ, int(SAMPLE_RATE * tick_s), (Partial(1, 1.0, tick_s / 3),), tick_s / 6)
         tick *= TICK_VOL / max(np.abs(tick).max(), 1e-9)
-        click = np.concatenate([tick, silence(CLICK_GAP_MS)] * ticks
-                               + [silence(CLICK_LEAD_MS)])
+        click = np.concatenate([tick, silence(CLICK_GAP_MS)] * ticks + [silence(CLICK_LEAD_MS)])
         audio = np.concatenate([np.column_stack((click, click)), audio])
     if supports_stereo_output():
         gl, gr = pan_gains(pan)
@@ -455,14 +476,14 @@ class MicRing:
             return
         src = indata[:, 0]
         if frames >= len(self.ring):
-            src = src[-len(self.ring):]
+            src = src[-len(self.ring) :]
             frames = len(self.ring)
         with self.lock:
             pos = self.pos
             first = min(frames, len(self.ring) - pos)
-            self.ring[pos:pos + first] = src[:first]
+            self.ring[pos : pos + first] = src[:first]
             if first < frames:
-                self.ring[:frames - first] = src[first:]
+                self.ring[: frames - first] = src[first:]
             self.pos = (pos + frames) % len(self.ring)
             self.filled = min(len(self.ring), self.filled + frames)
 
@@ -499,9 +520,9 @@ class MicRing:
                 return None
             pos = self.pos
             if pos >= n:
-                return self.ring[pos - n:pos].copy()
+                return self.ring[pos - n : pos].copy()
             head = n - pos
-            return np.concatenate((self.ring[len(self.ring) - head:], self.ring[:pos]))
+            return np.concatenate((self.ring[len(self.ring) - head :], self.ring[:pos]))
 
     def _filled(self):
         with self.lock:

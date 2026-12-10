@@ -43,7 +43,8 @@ def _open_actuator():
     matching = bind(io, "IOServiceMatching", vp, ctypes.c_char_p)(b"AppleMultitouchDevice")
     services = u32()
     if bind(io, "IOServiceGetMatchingServices", ctypes.c_int, u32, vp, ctypes.POINTER(u32))(
-            0, matching, ctypes.byref(services)):
+        0, matching, ctypes.byref(services)
+    ):
         return None
     next_service = bind(io, "IOIteratorNext", u32, u32)
     release = bind(io, "IOObjectRelease", ctypes.c_int, u32)

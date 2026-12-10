@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 import argparse
 import json
 import math
@@ -133,10 +132,10 @@ class BeepArgumentParser(argparse.ArgumentParser):
 
 def build_arg_parser():
     parser = BeepArgumentParser(
-        prog="beep.py",
+        prog="conso-beep",
         epilog=f"Mic SECONDS is capped at {MAX_RECORD_SECONDS:g}: a fresh recording with --sync, "
         f"otherwise a lookback over audio the daemon already heard. Without a mic mode or --volume, volume is {DEFAULT_GAIN:g}. "
-        "Notes must follow --, e.g. beep.py --root 440 -- -3,0.7,90",
+        "Use -- before negative semitones, e.g. conso-beep --root 440 -- -3,0.7,90",
     )
     root_group = parser.add_mutually_exclusive_group(required=False)
     root_group.add_argument(
@@ -153,7 +152,7 @@ def build_arg_parser():
         const=DEFAULT_AUTO_KEY_SECONDS,
         default=None,
         metavar="SECONDS",
-        help=f"record SECONDS (default {DEFAULT_AUTO_KEY_SECONDS}) of mic audio, use detected key signature's root",
+        help=f"analyze SECONDS (default {DEFAULT_AUTO_KEY_SECONDS}) of mic audio, use detected key signature's root",
     )
     root_group.add_argument(
         "--avoid-speech",
@@ -162,7 +161,7 @@ def build_arg_parser():
         const=DEFAULT_AVOID_SPEECH_SECONDS,
         default=None,
         metavar="SECONDS",
-        help=f"record SECONDS (default {DEFAULT_AVOID_SPEECH_SECONDS}) of mic audio, "
+        help=f"analyze SECONDS (default {DEFAULT_AVOID_SPEECH_SECONDS}) of mic audio, "
         f"use quietest region in {MAX_ROOT_HZ / 2:g}-{MAX_ROOT_HZ:g} Hz as root",
     )
     root_group.add_argument(
@@ -172,7 +171,7 @@ def build_arg_parser():
         const=DEFAULT_MIC_SECONDS,
         default=None,
         metavar="SECONDS",
-        help=f"record SECONDS (default {DEFAULT_MIC_SECONDS}) of mic audio, "
+        help=f"analyze SECONDS (default {DEFAULT_MIC_SECONDS}) of mic audio, "
         "auto-detect music vs talking and use --auto-key or --avoid-speech behavior",
     )
     parser.add_argument(
@@ -192,7 +191,7 @@ def build_arg_parser():
         type=int,
         choices=range(MAX_TICKS + 1),
         default=None,
-        help="clicks before the melody (virtual-desktop distance); overrides auto-detection",
+        help="clicks before the melody (off-desktop or background-tab distance); overrides auto-detection",
     )
     parser.add_argument(
         "--default-root",
@@ -209,7 +208,7 @@ def build_arg_parser():
         default=None,
         help="volume from 0.0 to 1.0; overrides the default and mic-derived volume",
     )
-    parser.add_argument("--verbose", action="store_true", help="log resolved spatial settings to stderr")
+    parser.add_argument("--verbose", action="store_true", help="detect and log spatial settings to stderr")
     parser.add_argument("--wait-idle", action="store_true", help="wait for a pause in typing before playing")
     parser.add_argument(
         "--sync",
@@ -225,10 +224,13 @@ def build_arg_parser():
     )
     parser.add_argument(
         "--lineage",
-        default=[],
+        default=None,
         type=lambda s: [pid for pid in map(int, filter(None, s.split(","))) if 1 < pid < 2**31],
         help=argparse.SUPPRESS,
     )
+    parser.add_argument("--cwd", default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--term", default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--console-hwnd", type=int, default=None, help=argparse.SUPPRESS)
     parser.add_argument(
         "notes",
         nargs="*",
@@ -240,12 +242,15 @@ def build_arg_parser():
     return parser
 
 
-def resolve_spatial(args, cwd=None, parents=None):
+def resolve_spatial(args, cwd=None):
     if None in (args.pan, args.muffle, args.ticks):
         from . import spatial
 
-        pan, muffle, ticks, desc = (
-            spatial.detect_spatial(cwd) if parents is None else spatial.detect_spatial(cwd, parents=parents)
+        pan, muffle, ticks, desc = spatial.detect_spatial(
+            cwd or getattr(args, "cwd", None),
+            lineage=getattr(args, "lineage", None),
+            term=getattr(args, "term", None),
+            console_hwnd=getattr(args, "console_hwnd", None),
         )
     else:
         pan, muffle, ticks, desc = 0.0, 0.0, 0, "manual"
@@ -320,14 +325,48 @@ def build_root_flags(args) -> list[str]:
     return []
 
 
-def lineage(parents=None):
+def lineage():
     from . import hostwin
 
-    return hostwin.lineage(os.getppid()) if parents is None else hostwin.lineage(os.getppid(), parents=parents)
+    return hostwin.lineage(os.getppid())
 
 
-def play_argv(args, placement, notes, parents=None):
-    pan, muffle, ticks = placement
+def _safe_getcwd():
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
+
+
+def _spatial_argv(args, placement):
+    if placement is not None:
+        pan, muffle, ticks = placement
+        return [f"--pan={pan:.4f}", f"--muffle={muffle:.4f}", f"--ticks={ticks}"]
+    flags = [
+        f"--{flag}={val:.4f}" if flag != "ticks" else f"--ticks={val}"
+        for flag, val in (("pan", args.pan), ("muffle", args.muffle), ("ticks", args.ticks))
+        if val is not None
+    ]
+    if None in (args.pan, args.muffle, args.ticks):
+        from . import hostwin
+
+        cwd = getattr(args, "cwd", None) or _safe_getcwd()
+        if cwd:
+            flags.append(f"--cwd={cwd}")
+        term = hostwin.term_hint() if getattr(args, "term", None) is None else args.term
+        flags.append(f"--term={term}")
+        if sys.platform == "win32":
+            con_hwnd = getattr(args, "console_hwnd", None)
+            if con_hwnd is None:
+                from . import spatial_win
+
+                con_hwnd = spatial_win.console_hwnd()
+            if con_hwnd:
+                flags.append(f"--console-hwnd={con_hwnd}")
+    return flags
+
+
+def play_argv(args, notes, placement=None):
     extra = [
         f"--{flag}={value}"
         for flag, value in (("volume", args.volume), ("tone", args.tone), ("default-root", args.default_root))
@@ -335,13 +374,12 @@ def play_argv(args, placement, notes, parents=None):
     ]
     if args.wait_idle:
         extra.append("--wait-idle")
-    pids = lineage() if parents is None else lineage(parents=parents)
+    spatial_flags = _spatial_argv(args, placement)
+    pids = lineage() if args.lineage is None else args.lineage
     return [
         *build_root_flags(args),
         *extra,
-        f"--pan={pan:.4f}",
-        f"--muffle={muffle:.4f}",
-        f"--ticks={ticks}",
+        *spatial_flags,
         f"--lineage={','.join(map(str, pids))}",
         "--",
         *(f"{s:g},{v:g},{ms:g}" for s, v, ms in notes),
@@ -352,7 +390,7 @@ def spawn_detached(beep_args: list[str]) -> None:
     root = str(pathlib.Path(__file__).resolve().parent.parent)
     env = os.environ.copy()
     env["PYTHONPATH"] = f"{root}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else root
-    cmd = [sys.executable, "-m", "conso_beep", *beep_args]
+    cmd = [sys.executable, "-c", "import sys; from conso_beep.beep import main; sys.exit(main())", *beep_args]
     kwargs: dict = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
@@ -367,10 +405,11 @@ def spawn_detached(beep_args: list[str]) -> None:
     subprocess.Popen(cmd, **kwargs)
 
 
-def dispatch_play(args, placement, notes, port=DAEMON_PORT, parents=None):
+def dispatch_play(args, notes, placement=None, port=DAEMON_PORT):
     if args.sync:
         from . import audio, haptics
 
+        pan, muffle, ticks = resolve_spatial(args) if placement is None else placement
         if args.wait_idle:
             from .typing_idle import wait_for_idle
 
@@ -382,10 +421,10 @@ def dispatch_play(args, placement, notes, port=DAEMON_PORT, parents=None):
 
         root_hz, gain, timbre = audio.resolve_mic(args)
         audio.play_notes(
-            root_hz, gain, notes, *placement, timbre=timbre, before_play=haptics.with_taps(gate, placement[2])
+            root_hz, gain, notes, pan, muffle, ticks, timbre=timbre, before_play=haptics.with_taps(gate, ticks)
         )
         return
-    argv = play_argv(args, placement, notes) if parents is None else play_argv(args, placement, notes, parents=parents)
+    argv = play_argv(args, notes, placement=placement)
     if not send_to_daemon(argv, port=port):
         spawn_detached(["--listen", *([f"--port={port}"] if port != DAEMON_PORT else []), *argv])
 
@@ -405,20 +444,8 @@ def main(argv=None):
 
         return daemon.serve(args, parser.parse_args, resolve_spatial, MELODIES, port=port)
     if not args.notes:
-        parser.error("at least one semitones,vol,ms note is required unless --listen is set")
+        parser.error("at least one note or --melody is required unless --listen is set")
 
-    parents = None
-    if not args.sync and None in (args.pan, args.muffle, args.ticks):
-        from . import hostwin
-
-        parents = hostwin.parent_map()
-    placement = resolve_spatial(args) if parents is None else resolve_spatial(args, parents=parents)
-    if parents is None:
-        dispatch_play(args, placement, args.notes, port=port)
-    else:
-        dispatch_play(args, placement, args.notes, port=port, parents=parents)
+    placement = resolve_spatial(args) if (args.sync or args.verbose) else None
+    dispatch_play(args, args.notes, placement=placement, port=port)
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

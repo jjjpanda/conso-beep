@@ -29,4 +29,4 @@ select = ["E4", "E7", "E9", "F", "W", "I", "B", "UP"]
 
 [tool.pyright]
 pythonVersion = "3.10"
-include = ["conso_beep", "beep.py", "tests"]
+include = ["conso_beep", "tests"]

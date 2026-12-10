@@ -14,6 +14,8 @@ ANY_INPUT_EVENT = 0xFFFFFFFF
 MAX_DISPLAYS = 16
 UTF8 = 0x08000100
 AX_TIMEOUT_S = 0.25
+PROC_PIDT_SHORTBSDINFO = 13
+_SHORT_BSD_INFO_WORDS = 16
 
 _vp = ctypes.c_void_p
 _u32 = ctypes.c_uint32
@@ -56,6 +58,21 @@ def ax():
     bind(lib, "AXUIElementSetMessagingTimeout", ctypes.c_int32, _vp, ctypes.c_float)
     bind(lib, "AXUIElementCopyAttributeValue", ctypes.c_int32, _vp, _vp, ctypes.POINTER(_vp))
     return lib
+
+
+@functools.cache
+def _libsystem():
+    lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    bind(lib, "proc_pidinfo", ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint64, _vp, ctypes.c_int)
+    return lib
+
+
+def parent_pid(pid):
+    buf = (_u32 * _SHORT_BSD_INFO_WORDS)()
+    size = ctypes.sizeof(buf)
+    if _libsystem().proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, ctypes.byref(buf), size) != size:
+        return None
+    return int(buf[1])
 
 
 @functools.cache
@@ -103,7 +120,7 @@ def displays():
     count = _u32()
     if cg().CGGetActiveDisplayList(MAX_DISPLAYS, ids, ctypes.byref(count)):
         return []
-    rects = ((did, cg().CGDisplayBounds(did)) for did in ids[:count.value])
+    rects = ((did, cg().CGDisplayBounds(did)) for did in ids[: count.value])
     return [(did, r.x, r.y, r.x + r.w, r.y + r.h) for did, r in rects]
 
 
@@ -176,8 +193,11 @@ def tab_groups(pid):
         for window in _items(owned(app, "AXWindows")):
             bar = owned(owned(window, "AXCloseButton"), "AXParent")
             group = next((c for c in _items(owned(bar, "AXChildren")) if value(c, "AXRole") == "AXTabGroup"), None)
-            tabs = [value(t, "AXTitle") for t in _items(owned(group, "AXChildren"))
-                    if value(t, "AXSubrole") == "AXTabButton"]
+            tabs = [
+                value(t, "AXTitle")
+                for t in _items(owned(group, "AXChildren"))
+                if value(t, "AXSubrole") == "AXTabButton"
+            ]
             if tabs and tabs not in groups:
                 groups.append(tabs)
         return groups

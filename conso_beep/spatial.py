@@ -110,10 +110,16 @@ def resolve_spatial_values(
 def detect_spatial(
     cwd: str | pathlib.Path | None = None,
     parents: dict[int, int] | None = None,
+    lineage: list[int] | None = None,
+    term: str | None = None,
+    console_hwnd: int | None = None,
 ) -> tuple[float, float, int, str]:
     result = [(0.0, 0.0, 0, "timeout")]
     worker = threading.Thread(
-        target=lambda: result.__setitem__(0, _detect(cwd or os.getcwd(), parents=parents)),
+        target=lambda: result.__setitem__(
+            0,
+            _detect(cwd or os.getcwd(), parents=parents, lineage=lineage, term=term, console_hwnd=console_hwnd),
+        ),
         daemon=True,
     )
     worker.start()
@@ -121,16 +127,24 @@ def detect_spatial(
     return result[0]
 
 
-def _detect(cwd: str | pathlib.Path, parents: dict[int, int] | None = None) -> tuple[float, float, int, str]:
+def _detect(
+    cwd: str | pathlib.Path,
+    parents: dict[int, int] | None = None,
+    lineage: list[int] | None = None,
+    term: str | None = None,
+    console_hwnd: int | None = None,
+) -> tuple[float, float, int, str]:
     try:
         if sys.platform == "win32":
             from . import spatial_win as backend
-        elif sys.platform == "darwin":
+
+            return backend.detect(cwd, parents=parents, lineage=lineage, term=term, console_hwnd=console_hwnd)
+        if sys.platform == "darwin":
             from . import spatial_mac as backend
         elif sys.platform.startswith("linux"):
             from . import spatial_linux as backend
         else:
             return (0.0, 0.0, 0, "unsupported")
-        return backend.detect(cwd, parents=parents)
+        return backend.detect(cwd, parents=parents, lineage=lineage, term=term)
     except Exception:
         return (0.0, 0.0, 0, "fallback")

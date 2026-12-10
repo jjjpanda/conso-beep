@@ -27,16 +27,68 @@ def parent_map():
 
         return spatial_win.parents_from(spatial_win.snapshot_processes())
     try:
-        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True,
-                             timeout=PS_TIMEOUT_S).stdout
+        out = subprocess.run(
+            ["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=PS_TIMEOUT_S
+        ).stdout
     except (OSError, subprocess.SubprocessError):
         return {}
     pairs = (line.split() for line in out.splitlines())
     return {int(p[0]): int(p[1]) for p in pairs if len(p) == 2}
 
 
+def term_hint(env=None):
+    env = os.environ if env is None else env
+    prog = env.get("TERM_PROGRAM", "").lower()
+    if prog == "vscode" or any(k.startswith("VSCODE_") for k in env):
+        return "vscode"
+    if prog:
+        return prog
+    if "WT_SESSION" in env:
+        return "windows_terminal"
+    return ""
+
+
+def _linux_parent(pid):
+    try:
+        with open(f"/proc/{pid}/status", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("PPid:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _walk_ancestors(pid, parent_of):
+    chain = []
+    while pid > 1 and pid not in chain:
+        parent = parent_of(pid)
+        if parent is None:
+            break
+        chain.append(pid)
+        pid = parent
+    return chain
+
+
 def lineage(pid, parents=None):
-    return ancestor_chain(pid, parent_map() if parents is None else parents)
+    if pid <= 1:
+        return []
+    if parents is not None:
+        return ancestor_chain(pid, parents)
+    if sys.platform.startswith("linux"):
+        chain = _walk_ancestors(pid, _linux_parent)
+        if chain:
+            return chain
+    elif sys.platform == "darwin":
+        try:
+            from . import macos
+
+            chain = _walk_ancestors(pid, macos.parent_pid)
+            if chain:
+                return chain
+        except (OSError, AttributeError):
+            pass
+    return ancestor_chain(pid, parent_map())
 
 
 def _alive(line, i, parents):
@@ -58,23 +110,25 @@ def anchors(lines):
 
 
 def ancestor_chain(pid, parents):
-    chain = []
-    while pid > 1 and pid in parents and pid not in chain:
-        chain.append(pid)
-        pid = parents[pid]
-    return chain
+    return _walk_ancestors(pid, parents.get)
 
 
-def find_host(windows, cwd, pid=None, parents=None):
+def find_host(windows, cwd, pid=None, parents=None, lineage=None, term=None):
     by_pid = {}
     for wid, wpid, _app, title in windows:
         by_pid.setdefault(wpid, []).append((wid, title))
-    for ancestor in ancestor_chain(os.getpid() if pid is None else pid, parent_map() if parents is None else parents):
+    chain = (
+        lineage
+        if lineage is not None
+        else ancestor_chain(os.getpid() if pid is None else pid, parent_map() if parents is None else parents)
+    )
+    for ancestor in chain:
         if ancestor in by_pid:
             wid = pick_best_window(by_pid[ancestor], cwd)
             if wid is not None:
                 return wid
-    apps = TERMINAL_APPS.get(os.environ.get("TERM_PROGRAM", "").lower(), set())
+    hint = term_hint() if term is None else term.lower()
+    apps = TERMINAL_APPS.get(hint, set())
     hinted = [(wid, title) for wid, _p, app, title in windows if app.lower() in apps]
     return pick_best_window(hinted or [(wid, title) for wid, _p, _a, title in windows], cwd)
 
@@ -82,8 +136,7 @@ def find_host(windows, cwd, pid=None, parents=None):
 def monitor_of(monitors, rect):
     def overlap(m):
         _id, left, top, right, bottom = m
-        return (max(0, min(right, rect[2]) - max(left, rect[0]))
-                * max(0, min(bottom, rect[3]) - max(top, rect[1])))
+        return max(0, min(right, rect[2]) - max(left, rect[0])) * max(0, min(bottom, rect[3]) - max(top, rect[1]))
 
     def distance(m):
         _id, left, top, right, bottom = m

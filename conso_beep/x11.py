@@ -16,17 +16,41 @@ _idle_lock = threading.Lock()
 
 
 class _ScreenInfo(ctypes.Structure):
-    _fields_ = [("screen", _int), ("x", ctypes.c_short), ("y", ctypes.c_short),
-                ("w", ctypes.c_short), ("h", ctypes.c_short)]
+    _fields_ = [
+        ("screen", _int),
+        ("x", ctypes.c_short),
+        ("y", ctypes.c_short),
+        ("w", ctypes.c_short),
+        ("h", ctypes.c_short),
+    ]
 
 
 class _WindowAttributes(ctypes.Structure):
-    _fields_ = [("x", _int), ("y", _int), ("width", _int), ("height", _int), ("border_width", _int),
-                ("depth", _int), ("visual", _vp), ("root", _ul), ("cls", _int), ("bit_gravity", _int),
-                ("win_gravity", _int), ("backing_store", _int), ("backing_planes", _ul), ("backing_pixel", _ul),
-                ("save_under", _int), ("colormap", _ul), ("map_installed", _int), ("map_state", _int),
-                ("all_event_masks", ctypes.c_long), ("your_event_mask", ctypes.c_long),
-                ("do_not_propagate_mask", ctypes.c_long), ("override_redirect", _int), ("screen", _vp)]
+    _fields_ = [
+        ("x", _int),
+        ("y", _int),
+        ("width", _int),
+        ("height", _int),
+        ("border_width", _int),
+        ("depth", _int),
+        ("visual", _vp),
+        ("root", _ul),
+        ("cls", _int),
+        ("bit_gravity", _int),
+        ("win_gravity", _int),
+        ("backing_store", _int),
+        ("backing_planes", _ul),
+        ("backing_pixel", _ul),
+        ("save_under", _int),
+        ("colormap", _ul),
+        ("map_installed", _int),
+        ("map_state", _int),
+        ("all_event_masks", ctypes.c_long),
+        ("your_event_mask", ctypes.c_long),
+        ("do_not_propagate_mask", ctypes.c_long),
+        ("override_redirect", _int),
+        ("screen", _vp),
+    ]
 
 
 class _SaverInfo(ctypes.Structure):
@@ -45,8 +69,23 @@ def xlib():
     bind(lib, "XCloseDisplay", _int, _vp)
     bind(lib, "XDefaultRootWindow", _ul, _vp)
     bind(lib, "XInternAtom", _ul, _vp, ctypes.c_char_p, _int)
-    bind(lib, "XGetWindowProperty", _int, _vp, _ul, _ul, ctypes.c_long, ctypes.c_long, _int, _ul,
-         p(_ul), p(_int), p(_ul), p(_ul), p(p(ctypes.c_ubyte)))
+    bind(
+        lib,
+        "XGetWindowProperty",
+        _int,
+        _vp,
+        _ul,
+        _ul,
+        ctypes.c_long,
+        ctypes.c_long,
+        _int,
+        _ul,
+        p(_ul),
+        p(_int),
+        p(_ul),
+        p(_ul),
+        p(p(ctypes.c_ubyte)),
+    )
     bind(lib, "XFree", _int, _vp)
     bind(lib, "XGetGeometry", _int, _vp, _ul, p(_ul), p(_int), p(_int), p(_uint), p(_uint), p(_uint), p(_uint))
     bind(lib, "XGetWindowAttributes", _int, _vp, _ul, p(_WindowAttributes))
@@ -72,13 +111,28 @@ class Display:
         atom = self.lib.XInternAtom(self.dpy, name.encode(), 1)
         kind, fmt, count, after = _ul(), _int(), _ul(), _ul()
         data = ctypes.POINTER(ctypes.c_ubyte)()
-        if not atom or self.lib.XGetWindowProperty(
-                self.dpy, win, atom, 0, MAX_PROPERTY_LONGS, 0, ANY_PROPERTY_TYPE, ctypes.byref(kind),
-                ctypes.byref(fmt), ctypes.byref(count), ctypes.byref(after), ctypes.byref(data)) or not data:
+        if (
+            not atom
+            or self.lib.XGetWindowProperty(
+                self.dpy,
+                win,
+                atom,
+                0,
+                MAX_PROPERTY_LONGS,
+                0,
+                ANY_PROPERTY_TYPE,
+                ctypes.byref(kind),
+                ctypes.byref(fmt),
+                ctypes.byref(count),
+                ctypes.byref(after),
+                ctypes.byref(data),
+            )
+            or not data
+        ):
             return None, 0
         try:
             if fmt.value == 32:
-                return [v & 0xFFFFFFFF for v in ctypes.cast(data, ctypes.POINTER(_ul))[:count.value]], 32
+                return [v & 0xFFFFFFFF for v in ctypes.cast(data, ctypes.POINTER(_ul))[: count.value]], 32
             return ctypes.string_at(data, count.value * fmt.value // 8), fmt.value
         finally:
             self.lib.XFree(data)
@@ -94,17 +148,27 @@ class Display:
     def rect(self, win):
         x, y, w, h = _int(), _int(), _uint(), _uint()
         ignored_ul, ignored_int, ignored_uint = _ul(), _int(), _uint()
-        self.lib.XTranslateCoordinates(self.dpy, win, self.root, 0, 0, ctypes.byref(x), ctypes.byref(y),
-                                       ctypes.byref(ignored_ul))
-        self.lib.XGetGeometry(self.dpy, win, ctypes.byref(ignored_ul), ctypes.byref(ignored_int),
-                              ctypes.byref(ignored_int), ctypes.byref(w), ctypes.byref(h),
-                              ctypes.byref(ignored_uint), ctypes.byref(ignored_uint))
+        self.lib.XTranslateCoordinates(
+            self.dpy, win, self.root, 0, 0, ctypes.byref(x), ctypes.byref(y), ctypes.byref(ignored_ul)
+        )
+        self.lib.XGetGeometry(
+            self.dpy,
+            win,
+            ctypes.byref(ignored_ul),
+            ctypes.byref(ignored_int),
+            ctypes.byref(ignored_int),
+            ctypes.byref(w),
+            ctypes.byref(h),
+            ctypes.byref(ignored_uint),
+            ctypes.byref(ignored_uint),
+        )
         return (x.value, y.value, x.value + w.value, y.value + h.value)
 
     def viewable(self, win):
         attrs = _WindowAttributes()
-        return bool(self.lib.XGetWindowAttributes(self.dpy, win, ctypes.byref(attrs))) and \
-            attrs.map_state == IS_VIEWABLE
+        return (
+            bool(self.lib.XGetWindowAttributes(self.dpy, win, ctypes.byref(attrs))) and attrs.map_state == IS_VIEWABLE
+        )
 
     def monitors(self):
         try:
@@ -117,7 +181,7 @@ class Display:
         if not screens:
             return []
         try:
-            return [(s.screen, s.x, s.y, s.x + s.w, s.y + s.h) for s in screens[:count.value]]
+            return [(s.screen, s.x, s.y, s.x + s.w, s.y + s.h) for s in screens[: count.value]]
         finally:
             self.lib.XFree(screens)
 

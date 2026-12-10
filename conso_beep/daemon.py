@@ -11,8 +11,6 @@ import threading
 import time
 from typing import cast
 
-import sounddevice as sd
-
 from . import audio, haptics, hostwin
 from .constants import DAEMON_PORT
 from .typing_idle import TYPING_IDLE_S, idle_seconds, wait_for_idle
@@ -52,8 +50,9 @@ class _Daemon:
 
     def supersede(self, request):
         held = [older for older in self.waiting if not older.started]
-        for older, anchor in zip(held, hostwin.anchors([older.lineage for older in held]), strict=True):
-            if anchor is not None and anchor in request.lineage:
+        chain = request.lineage or []
+        for older, anchor in zip(held, hostwin.anchors([older.lineage or [] for older in held]), strict=True):
+            if anchor is not None and anchor in chain:
                 older.superseded = True
                 request.queued_at = min(request.queued_at, older.queued_at)
 
@@ -116,16 +115,23 @@ class _Daemon:
                 gate = haptics.with_taps(lambda: True, placement[2])
 
                 def play():
-                    audio.play_notes(root_hz, gain, request.notes, *placement, wait=True, timbre=timbre,
-                                     before_play=gate, get_gain=lambda: self.current_gain(request))
+                    audio.play_notes(
+                        root_hz,
+                        gain,
+                        request.notes,
+                        *placement,
+                        wait=True,
+                        timbre=timbre,
+                        before_play=gate,
+                        get_gain=lambda: self.current_gain(request),
+                    )
 
                 self.mic.mute_playback()
                 try:
                     play()
-                except sd.PortAudioError:
+                except audio.sd.PortAudioError:
                     self.mic.close()
-                    sd._terminate()
-                    sd._initialize()
+                    audio.reset_device()
                     play()
                 finally:
                     self.mic.unmute_playback()
@@ -262,7 +268,9 @@ class _Daemon:
         if "keep_alive" in body and not isinstance(body["keep_alive"], bool):
             return "keep_alive must be boolean"
         go = body.get("gain_override")
-        if go is not None and (not isinstance(go, (int, float)) or isinstance(go, bool) or not math.isfinite(go) or go < 0.0 or go > 1.0):
+        if go is not None and (
+            not isinstance(go, (int, float)) or isinstance(go, bool) or not math.isfinite(go) or go < 0.0 or go > 1.0
+        ):
             return "gain_override must be null or in [0, 1]"
         return None
 
@@ -390,8 +398,14 @@ def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, r
         if args.notes:
             root_hz, gain, timbre = audio.resolve_mic(args)
             placement = resolve_spatial_fn(args)
-            audio.play_notes(root_hz, gain, args.notes, *placement, timbre=timbre,
-                             before_play=haptics.with_taps(wait_for_idle if args.wait_idle else (lambda: True), placement[2]))
+            audio.play_notes(
+                root_hz,
+                gain,
+                args.notes,
+                *placement,
+                timbre=timbre,
+                before_play=haptics.with_taps(wait_for_idle if args.wait_idle else (lambda: True), placement[2]),
+            )
         return 0
 
     server.state = state

@@ -5,26 +5,45 @@ MIN_WINDOW_PX = 50
 TAB_SPREAD = 0.4
 
 
-def detect(cwd, parents=None):
+def _anchor_window(window, windows):
+    spaces = macos.window_spaces(window["kCGWindowNumber"])
+    background = not window.get("kCGWindowIsOnscreen") and not spaces
+    if not background:
+        return window, spaces, False
+    owner = window.get("kCGWindowOwnerPID")
+    siblings = sorted(
+        (w for w in windows if w is not window and w.get("kCGWindowOwnerPID") == owner),
+        key=_area,
+        reverse=True,
+    )
+    for sibling in siblings:
+        sibling_spaces = macos.window_spaces(sibling["kCGWindowNumber"])
+        if sibling_spaces:
+            return sibling, sibling_spaces, True
+    return window, spaces, True
+
+
+def detect(cwd, parents=None, lineage=None, term=None):
     windows = [w for w in macos.window_list() if _is_app_window(w)]
-    wid = hostwin.find_host([(w["kCGWindowNumber"], w.get("kCGWindowOwnerPID", 0), w.get("kCGWindowOwnerName", ""),
-                              w.get("kCGWindowName", "")) for w in windows], cwd, parents=parents)
+    entries = [
+        (
+            w["kCGWindowNumber"],
+            w.get("kCGWindowOwnerPID", 0),
+            w.get("kCGWindowOwnerName", ""),
+            w.get("kCGWindowName", ""),
+        )
+        for w in windows
+    ]
+    wid = hostwin.find_host(entries, cwd, parents=parents, lineage=lineage, term=term)
     if wid is None:
         return (0.0, 0.0, 0, "no window")
+
     window = next(w for w in windows if w["kCGWindowNumber"] == wid)
-    anchor, spaces = window, macos.window_spaces(wid)
-    background = not window.get("kCGWindowIsOnscreen") and not spaces
-    if background:
-        siblings = sorted((w for w in windows if w is not window
-                           and w.get("kCGWindowOwnerPID") == window.get("kCGWindowOwnerPID")), key=_area, reverse=True)
-        for sibling in siblings:
-            sibling_spaces = macos.window_spaces(sibling["kCGWindowNumber"])
-            if sibling_spaces:
-                anchor, spaces = sibling, sibling_spaces
-                break
-    b = anchor["kCGWindowBounds"]
+    anchor, spaces, background = _anchor_window(window, windows)
+    bounds = anchor["kCGWindowBounds"]
+    rect = (bounds["X"], bounds["Y"], bounds["X"] + bounds["Width"], bounds["Y"] + bounds["Height"])
     monitors = macos.displays()
-    target = hostwin.monitor_of(monitors, (b["X"], b["Y"], b["X"] + b["Width"], b["Y"] + b["Height"]))
+    target = hostwin.monitor_of(monitors, rect)
     delta, on_current = space_delta(macos.managed_spaces(), spaces)
     pan, muffle, ticks, label = hostwin.place(monitors, target, delta, on_current)
     if background and on_current is not False:
@@ -61,8 +80,12 @@ def _area(w):
 
 def _is_app_window(w):
     b = w.get("kCGWindowBounds", {})
-    return (w.get("kCGWindowLayer") == 0 and w.get("kCGWindowAlpha", 1) > 0
-            and b.get("Width", 0) >= MIN_WINDOW_PX and b.get("Height", 0) >= MIN_WINDOW_PX)
+    return (
+        w.get("kCGWindowLayer") == 0
+        and w.get("kCGWindowAlpha", 1) > 0
+        and b.get("Width", 0) >= MIN_WINDOW_PX
+        and b.get("Height", 0) >= MIN_WINDOW_PX
+    )
 
 
 def _space_id(space):

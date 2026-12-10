@@ -18,9 +18,11 @@ class WaitForIdleTest(unittest.TestCase):
         def sleep(seconds):
             clock[0] += seconds
 
-        with mock.patch.object(typing_idle, "idle_seconds", side_effect=lambda: idle(clock[0])), \
-                mock.patch("conso_beep.typing_idle.time.monotonic", side_effect=lambda: clock[0]), \
-                mock.patch("conso_beep.typing_idle.time.sleep", side_effect=sleep):
+        with (
+            mock.patch.object(typing_idle, "idle_seconds", side_effect=lambda: idle(clock[0])),
+            mock.patch("conso_beep.typing_idle.time.monotonic", side_effect=lambda: clock[0]),
+            mock.patch("conso_beep.typing_idle.time.sleep", side_effect=sleep),
+        ):
             return wait_for_idle(cancelled, since=since), clock[0]
 
     def test_requires_more_than_2_5_seconds(self):
@@ -35,8 +37,16 @@ class WaitForIdleTest(unittest.TestCase):
         self.assertGreater(now, 1.9)
 
     def test_pause_shrinks_with_request_age_and_has_a_floor(self):
-        for age, pause in ((0, 2.5), (0.99, 2.5), (1, 1.25), (2, 0.625),
-                           (4, 0.15625), (5, 0.078125), (6, 0.05), (600, 0.05)):
+        for age, pause in (
+            (0, 2.5),
+            (0.99, 2.5),
+            (1, 1.25),
+            (2, 0.625),
+            (4, 0.15625),
+            (5, 0.078125),
+            (6, 0.05),
+            (600, 0.05),
+        ):
             with self.subTest(age=age):
                 self.assertEqual(required_pause(age), pause)
 
@@ -74,15 +84,19 @@ class WaitForIdleTest(unittest.TestCase):
         self.assertGreaterEqual(idle, 0.0)
 
     def test_missing_native_library_disables_wait(self):
-        with mock.patch.object(typing_idle.sys, "platform", "darwin"), \
-                mock.patch("conso_beep.macos.idle_seconds", side_effect=OSError):
+        with (
+            mock.patch.object(typing_idle.sys, "platform", "darwin"),
+            mock.patch("conso_beep.macos.idle_seconds", side_effect=OSError),
+        ):
             self.assertIsNone(typing_idle._platform_idle_seconds()())
 
     def linux_idle_source(self, env):
-        with mock.patch.object(typing_idle.sys, "platform", "linux"), \
-                mock.patch.dict(typing_idle.os.environ, env, clear=True), \
-                mock.patch("conso_beep.x11.idle_seconds", return_value=1.0) as x11_idle, \
-                mock.patch.object(typing_idle, "_evdev_idle_seconds", return_value="evdev") as evdev:
+        with (
+            mock.patch.object(typing_idle.sys, "platform", "linux"),
+            mock.patch.dict(typing_idle.os.environ, env, clear=True),
+            mock.patch("conso_beep.x11.idle_seconds", return_value=1.0) as x11_idle,
+            mock.patch.object(typing_idle, "_evdev_idle_seconds", return_value="evdev") as evdev,
+        ):
             return typing_idle._platform_idle_seconds(), x11_idle, evdev
 
     def test_linux_x11_session_uses_screensaver_idle(self):
@@ -98,23 +112,29 @@ class WaitForIdleTest(unittest.TestCase):
                 x11_idle.assert_not_called()
 
     def test_linux_x11_without_libxss_disables_wait(self):
-        with mock.patch.object(typing_idle.sys, "platform", "linux"), \
-                mock.patch.dict(typing_idle.os.environ, {"DISPLAY": ":0"}, clear=True), \
-                mock.patch("conso_beep.x11._screensaver", side_effect=OSError("libXss.so.1")), \
-                mock.patch.object(typing_idle, "_evdev_idle_seconds") as evdev:
+        with (
+            mock.patch.object(typing_idle.sys, "platform", "linux"),
+            mock.patch.dict(typing_idle.os.environ, {"DISPLAY": ":0"}, clear=True),
+            mock.patch("conso_beep.x11._screensaver", side_effect=OSError("libXss.so.1")),
+            mock.patch.object(typing_idle, "_evdev_idle_seconds") as evdev,
+        ):
             self.assertIsNone(typing_idle._platform_idle_seconds()())
         evdev.assert_not_called()
 
     def test_evdev_without_readable_devices(self):
-        with mock.patch.object(typing_idle.glob, "glob", return_value=[]), \
-                mock.patch.object(typing_idle.threading, "Thread"):
+        with (
+            mock.patch.object(typing_idle.glob, "glob", return_value=[]),
+            mock.patch.object(typing_idle.threading, "Thread"),
+        ):
             self.assertIsNone(typing_idle._evdev_idle_seconds()())
 
     def test_evdev_starts_active(self):
-        with mock.patch.object(typing_idle, "_evdev_input_paths", return_value=["/dev/input/event7"]), \
-                mock.patch.object(typing_idle.os, "open", return_value=99), \
-                mock.patch.object(typing_idle.os, "O_NONBLOCK", 0, create=True), \
-                mock.patch.object(typing_idle.threading, "Thread"):
+        with (
+            mock.patch.object(typing_idle, "_evdev_input_paths", return_value=["/dev/input/event7"]),
+            mock.patch.object(typing_idle.os, "open", return_value=99),
+            mock.patch.object(typing_idle.os, "O_NONBLOCK", 0, create=True),
+            mock.patch.object(typing_idle.threading, "Thread"),
+        ):
             idle = typing_idle._evdev_idle_seconds()()
         self.assertIsNotNone(idle)
         assert idle is not None
@@ -128,11 +148,13 @@ class WaitForIdleTest(unittest.TestCase):
             with self.subTest(env=env):
                 mod = importlib.util.module_from_spec(spec)
                 mod.__package__ = "conso_beep"
-                with mock.patch.object(sys, "platform", "linux"), \
-                        mock.patch.dict(typing_idle.os.environ, env, clear=True), \
-                        mock.patch("threading.Thread") as thread, \
-                        mock.patch("glob.glob", return_value=[]) as glob_fn, \
-                        mock.patch("conso_beep.x11._screensaver") as screensaver:
+                with (
+                    mock.patch.object(sys, "platform", "linux"),
+                    mock.patch.dict(typing_idle.os.environ, env, clear=True),
+                    mock.patch("threading.Thread") as thread,
+                    mock.patch("glob.glob", return_value=[]) as glob_fn,
+                    mock.patch("conso_beep.x11._screensaver") as screensaver,
+                ):
                     spec.loader.exec_module(mod)
                     self.assertIsNone(mod._idle_source)
                     thread.assert_not_called()
@@ -140,8 +162,10 @@ class WaitForIdleTest(unittest.TestCase):
                     screensaver.assert_not_called()
 
         fake_source = mock.Mock(return_value=1.25)
-        with mock.patch.object(typing_idle, "_idle_source", None), \
-                mock.patch.object(typing_idle, "_platform_idle_seconds", return_value=fake_source) as init:
+        with (
+            mock.patch.object(typing_idle, "_idle_source", None),
+            mock.patch.object(typing_idle, "_platform_idle_seconds", return_value=fake_source) as init,
+        ):
             self.assertEqual(typing_idle.idle_seconds(), 1.25)
             self.assertEqual(typing_idle.idle_seconds(), 1.25)
         init.assert_called_once_with()
@@ -158,8 +182,9 @@ class EvdevDiscoveryTest(unittest.TestCase):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(mock.patch.object(typing_idle.glob, "glob", side_effect=self.glob))
-        stack.enter_context(mock.patch.object(pathlib.Path, "read_text", autospec=True,
-                                             side_effect=self.read_capabilities))
+        stack.enter_context(
+            mock.patch.object(pathlib.Path, "read_text", autospec=True, side_effect=self.read_capabilities)
+        )
         stack.enter_context(mock.patch.object(typing_idle.os, "O_NONBLOCK", 0, create=True))
         self.opened = stack.enter_context(mock.patch.object(typing_idle.os, "open", side_effect=self.open))
         self.closed = stack.enter_context(mock.patch.object(typing_idle.os, "close"))
@@ -236,8 +261,10 @@ class EvdevDiscoveryTest(unittest.TestCase):
         }
         idle = typing_idle._evdev_idle_seconds()
         self.assertIsNotNone(idle())
-        self.assertEqual({call.args[0] for call in self.opened.call_args_list},
-                         {"/dev/input/event1", "/dev/input/event2", "/dev/input/event3"})
+        self.assertEqual(
+            {call.args[0] for call in self.opened.call_args_list},
+            {"/dev/input/event1", "/dev/input/event2", "/dev/input/event3"},
+        )
 
     def test_unreadable_keyboard_can_be_discovered_after_access_is_granted(self):
         self.devices["/dev/input/event7"] = (7, {30, 57})
