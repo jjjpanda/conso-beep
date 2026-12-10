@@ -1,5 +1,6 @@
 import contextlib
 import fnmatch
+import importlib.util
 import pathlib
 import struct
 import sys
@@ -67,7 +68,10 @@ class WaitForIdleTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Windows input timing")
     def test_windows_reports_idle_time(self):
-        self.assertGreaterEqual(typing_idle._windows_idle_seconds()(), 0.0)
+        idle = typing_idle._windows_idle_seconds()()
+        self.assertIsNotNone(idle)
+        assert idle is not None
+        self.assertGreaterEqual(idle, 0.0)
 
     def test_missing_native_library_disables_wait(self):
         with mock.patch.object(typing_idle.sys, "platform", "darwin"), \
@@ -112,8 +116,36 @@ class WaitForIdleTest(unittest.TestCase):
                 mock.patch.object(typing_idle.os, "O_NONBLOCK", 0, create=True), \
                 mock.patch.object(typing_idle.threading, "Thread"):
             idle = typing_idle._evdev_idle_seconds()()
+        self.assertIsNotNone(idle)
+        assert idle is not None
         self.assertGreaterEqual(idle, 0.0)
         self.assertLess(idle, typing_idle.TYPING_IDLE_S)
+
+    def test_linux_key_watching_is_lazy_until_called(self):
+        spec = importlib.util.find_spec("conso_beep.typing_idle")
+        assert spec is not None and spec.loader is not None
+        for env in ({"WAYLAND_DISPLAY": "wayland-0"}, {"DISPLAY": ":0"}):
+            with self.subTest(env=env):
+                mod = importlib.util.module_from_spec(spec)
+                mod.__package__ = "conso_beep"
+                with mock.patch.object(sys, "platform", "linux"), \
+                        mock.patch.dict(typing_idle.os.environ, env, clear=True), \
+                        mock.patch("threading.Thread") as thread, \
+                        mock.patch("glob.glob", return_value=[]) as glob_fn, \
+                        mock.patch("conso_beep.x11._screensaver") as screensaver:
+                    spec.loader.exec_module(mod)
+                    self.assertIsNone(mod._idle_source)
+                    thread.assert_not_called()
+                    glob_fn.assert_not_called()
+                    screensaver.assert_not_called()
+
+        fake_source = mock.Mock(return_value=1.25)
+        with mock.patch.object(typing_idle, "_idle_source", None), \
+                mock.patch.object(typing_idle, "_platform_idle_seconds", return_value=fake_source) as init:
+            self.assertEqual(typing_idle.idle_seconds(), 1.25)
+            self.assertEqual(typing_idle.idle_seconds(), 1.25)
+        init.assert_called_once_with()
+        self.assertEqual(fake_source.call_count, 2)
 
 
 class EvdevDiscoveryTest(unittest.TestCase):
@@ -123,7 +155,8 @@ class EvdevDiscoveryTest(unittest.TestCase):
     def setUp(self):
         self.devices = {}
         self.now = 100.0
-        stack = self.enterContext(contextlib.ExitStack())
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
         stack.enter_context(mock.patch.object(typing_idle.glob, "glob", side_effect=self.glob))
         stack.enter_context(mock.patch.object(pathlib.Path, "read_text", autospec=True,
                                              side_effect=self.read_capabilities))

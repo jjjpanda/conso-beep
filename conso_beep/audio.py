@@ -6,11 +6,15 @@ import time
 import numpy as np
 import sounddevice as sd
 
+from .constants import (
+    DEFAULT_GAIN,
+    DEFAULT_ROOT_HZ,
+    MAX_RECORD_SECONDS,
+    MAX_ROOT_HZ,
+    TIMBRES,
+)
+
 SAMPLE_RATE = 44100
-TIMBRES = {
-    "sine": (((1, 1.0, 0.15), (2, 0.05, 0.035)), 0.005, 0.34),
-    "marimba": (((1, 1.0, 0.075), (2, 0.06, 0.022), (4, 0.22, 0.012)), 0.002, 0.22),
-}
 DEFAULT_TIMBRE = "sine"
 RELEASE_S = 0.025
 TAIL_S = 0.04
@@ -19,7 +23,6 @@ LEAD_S = 0.002
 STEREO_SPREAD = 0.24
 AMBIENT_DB = (-55.0, -25.0)
 AMBIENT_GAIN = (0.25, 1.0)
-DEFAULT_GAIN = 0.25
 AMBIENT_FRAME_S = 0.05
 AMBIENT_PERCENTILE = 50
 TICK_HZ = 2200.0
@@ -29,9 +32,6 @@ LOW_CUT_HZ = 467.0
 CLICK_GAP_MS = 85
 CLICK_LEAD_MS = 60
 
-DEFAULT_ROOT_HZ = 440.0
-MAX_ROOT_HZ = 840.0
-MAX_RECORD_SECONDS = 30.0
 MUSIC_CONFIDENCE_THRESHOLD = 0.35
 CHROMA_FMIN, CHROMA_FMAX = 130.0, 2100.0
 CHROMA_FFT = 8192
@@ -141,7 +141,7 @@ def render_phrase(root_hz, notes, timbre=DEFAULT_TIMBRE):
     ring = int(SAMPLE_RATE * ring_s)
     lead = int(SAMPLE_RATE * LEAD_S)
     starts = [lead + round(SAMPLE_RATE * ms * TEMPO / 1000) for ms in np.cumsum([0] + [ms for *_, ms in notes])]
-    voiced = [(semi, vol, start) for (semi, vol, _), start in zip(notes, starts) if vol > 0]
+    voiced = [(semi, vol, start) for (semi, vol, _), start in zip(notes, starts[:-1], strict=True) if vol > 0]
     if not voiced:
         return None
 
@@ -285,7 +285,9 @@ def detect_quiet_freq(buffer, sample_rate, band=(MAX_ROOT_HZ / 2, MAX_ROOT_HZ), 
             print(f"[beep] no signal detected; falling back to {default:g} Hz", file=sys.stderr)
         return default
 
-    score = sum(w * np.interp(band_freqs * r, freqs, smoothed) for r, w, _ in TIMBRES["marimba"][0])
+    score = np.zeros_like(band_freqs)
+    for r, w, _ in TIMBRES["marimba"][0]:
+        score += w * np.interp(band_freqs * r, freqs, smoothed)
     if score.max() < 1e-6:
         if not quiet:
             print(f"[beep] no signal detected; falling back to {default:g} Hz", file=sys.stderr)
@@ -297,14 +299,26 @@ def detect_quiet_freq(buffer, sample_rate, band=(MAX_ROOT_HZ / 2, MAX_ROOT_HZ), 
     return float(band_freqs[np.argmin(score)])
 
 
+def _pick_from_key(flag, buffer, sample_rate, default, mode, pc, conf):
+    if pc is None:
+        return default, DEFAULT_TIMBRE, "silence"
+    if flag == "--auto-key" or mode == "music":
+        label = "detected key=" if flag == "--auto-key" else "music: "
+        return key_root_hz(pc), "sine", f"{label}{KEY_SIGNATURES[pc]} (confidence {conf:.2f})"
+    return (
+        detect_quiet_freq(buffer, sample_rate, default=default),
+        "marimba",
+        f"talking: no clear key signature (confidence {conf:.2f}), using quietest region",
+    )
+
+
 def classify_mic(buffer, sample_rate, default=DEFAULT_ROOT_HZ):
     key = best_key(buffer, sample_rate, default=default)
     if key is None:
         return default, DEFAULT_TIMBRE, "silence"
     pc, conf = key
-    if conf >= MUSIC_CONFIDENCE_THRESHOLD:
-        return key_root_hz(pc), "sine", f"music: {KEY_SIGNATURES[pc]} (confidence {conf:.2f})"
-    return detect_quiet_freq(buffer, sample_rate, default=default), "marimba", f"talking: no clear key signature (confidence {conf:.2f}), using quietest region"
+    mode = "music" if conf >= MUSIC_CONFIDENCE_THRESHOLD else "talking"
+    return _pick_from_key("--mic", buffer, sample_rate, default, mode, pc, conf)
 
 
 MIC_ANALYZERS = {"--auto-key": detect_key, "--avoid-speech": detect_quiet_region, "--mic": classify_mic}
@@ -342,7 +356,7 @@ def _default_root(args):
     return getattr(args, "default_root", None) or DEFAULT_ROOT_HZ
 
 
-def resolve_mic(args, source=record_audio, gain_override=None, timbre_override=None):
+def resolve_mic(args, source=record_audio, gain_override=None, timbre_override=None, analyzer=None):
     mic_modes = (("--auto-key", args.auto_key), ("--avoid-speech", args.avoid_speech), ("--mic", args.mic))
     for flag, seconds in mic_modes:
         if seconds is None:
@@ -351,7 +365,10 @@ def resolve_mic(args, source=record_audio, gain_override=None, timbre_override=N
         if buf is None:
             root_hz, gain, timbre, what = _default_root(args), DEFAULT_GAIN, DEFAULT_TIMBRE, "default (no mic)"
         else:
-            root_hz, gain, timbre, what = analyze_mic(flag, buf, default_root=_default_root(args))
+            if analyzer is None:
+                root_hz, gain, timbre, what = analyze_mic(flag, buf, default_root=_default_root(args))
+            else:
+                root_hz, gain, timbre, what = analyzer(flag, seconds, buf, _default_root(args))
             if what.startswith("silence"):
                 root_hz = _default_root(args)
         desc = f"{what} ({flag} {seconds:.1f}s)"
@@ -510,76 +527,54 @@ class MicRing:
         buffer = self._slice_tail(seconds)
         return DEFAULT_GAIN if buffer is None else ambient_level(buffer)[1]
 
-    def _analyze_key_state(self, key_buf):
+    def _analyze_key_state(self, key_buf, *, update=True):
         chroma = compute_chroma(key_buf, SAMPLE_RATE)
         if chroma.sum() == 0:
-            with self._state_lock:
-                self._mode = "silence"
-                self._locked_key = None
+            if update:
+                with self._state_lock:
+                    self._mode = "silence"
+                    self._locked_key = None
             return ("silence", None, 0.0)
 
         candidates = key_signature_candidates(chroma)
         top_pc, top_conf = candidates[0]
         with self._state_lock:
             if self._mode == "music":
-                self._mode = "music" if top_conf >= MUSIC_EXIT_THRESHOLD else "talking"
+                next_mode = "music" if top_conf >= MUSIC_EXIT_THRESHOLD else "talking"
             else:
-                self._mode = "music" if top_conf >= MUSIC_CONFIDENCE_THRESHOLD else "talking"
+                next_mode = "music" if top_conf >= MUSIC_CONFIDENCE_THRESHOLD else "talking"
 
-            if self._mode != "music":
-                self._locked_key = None
-                return (self._mode, top_pc, top_conf)
+            if next_mode != "music":
+                next_key = None
+                result = (next_mode, top_pc, top_conf)
+            elif self._locked_key is None:
+                next_key = top_pc
+                result = ("music", next_key, top_conf)
+            else:
+                locked_conf = next((c for pc, c in candidates if pc == self._locked_key), top_conf)
+                if top_conf >= locked_conf + KEY_SWITCH_MARGIN:
+                    next_key = top_pc
+                    result = ("music", next_key, top_conf)
+                else:
+                    next_key = self._locked_key
+                    result = ("music", next_key, locked_conf)
 
-            if self._locked_key is None:
-                self._locked_key = top_pc
-                return ("music", self._locked_key, top_conf)
-            locked_conf = next((c for pc, c in candidates if pc == self._locked_key), top_conf)
-            if top_conf >= locked_conf + KEY_SWITCH_MARGIN:
-                self._locked_key = top_pc
-                return ("music", self._locked_key, top_conf)
-            return ("music", self._locked_key, locked_conf)
+            if update:
+                self._mode = next_mode
+                self._locked_key = next_key
+            return result
+
+    def _analyze(self, flag, seconds, short_buf, default_root):
+        if flag == "--avoid-speech":
+            return analyze_mic(flag, short_buf, default_root=default_root)
+        key_buf = self._slice_tail(max(seconds, KEY_WINDOW_S))
+        mode, pc, conf = self._analyze_key_state(key_buf if key_buf is not None else short_buf)
+        level_db, gain = ambient_level(short_buf)
+        root_hz, timbre, what = _pick_from_key(flag, short_buf, SAMPLE_RATE, default_root, mode, pc, conf)
+        return root_hz, gain, timbre, f"{what}, ambient {level_db:.0f} dBFS"
 
     def resolve_for_args(self, args, gain_override=None, timbre_override=None):
-        if args.avoid_speech is not None:
-            return resolve_mic(args, self.recent, gain_override=gain_override, timbre_override=timbre_override)
-
-        for flag, seconds in (("--auto-key", args.auto_key), ("--mic", args.mic)):
-            if seconds is None:
-                continue
-            short_buf = self.recent(seconds)
-            if short_buf is None:
-                root_hz, gain, timbre, desc = (
-                    _default_root(args),
-                    DEFAULT_GAIN,
-                    DEFAULT_TIMBRE,
-                    f"default (no mic) ({flag} {seconds:.1f}s)",
-                )
-                break
-            key_buf = self._slice_tail(max(seconds, KEY_WINDOW_S))
-            mode, pc, conf = self._analyze_key_state(key_buf if key_buf is not None else short_buf)
-            level_db, gain = ambient_level(short_buf)
-            if pc is None:
-                root_hz, timbre, what = _default_root(args), DEFAULT_TIMBRE, "silence"
-            elif flag == "--auto-key" or mode == "music":
-                root_hz = key_root_hz(pc)
-                timbre = "sine"
-                label = "detected key=" if flag == "--auto-key" else "music: "
-                what = f"{label}{KEY_SIGNATURES[pc]} (confidence {conf:.2f})"
-            else:
-                root_hz = detect_quiet_freq(short_buf, SAMPLE_RATE, default=_default_root(args))
-                timbre = "marimba"
-                what = f"talking: no clear key signature (confidence {conf:.2f}), using quietest region"
-            desc = f"{what}, ambient {level_db:.0f} dBFS ({flag} {seconds:.1f}s)"
-            break
-        else:
-            root_hz, desc = (args.root, "--root") if args.root is not None else (_default_root(args), "default")
-            gain, timbre = DEFAULT_GAIN, DEFAULT_TIMBRE
-
-        gain, timbre, desc = _overrides(args, gain, timbre, desc, gain_override, timbre_override)
-
-        root_hz = fold_root(root_hz)
-        print(f"[beep] root={root_hz:.2f} Hz gain={gain:.2f} tone={timbre} ({desc})", file=sys.stderr)
-        return root_hz, gain, timbre
+        return resolve_mic(args, self.recent, gain_override, timbre_override, self._analyze)
 
     def snapshot_status(self, seconds=2.0):
         now = time.monotonic()
@@ -614,7 +609,7 @@ class MicRing:
         level_db, gain = ambient_level(short_buf)
         quiet_hz = detect_quiet_freq(short_buf, SAMPLE_RATE, quiet=True)
         key_buf = self._slice_tail(max(seconds, KEY_WINDOW_S))
-        mode, pc, conf = self._analyze_key_state(key_buf if key_buf is not None else short_buf)
+        mode, pc, conf = self._analyze_key_state(key_buf if key_buf is not None else short_buf, update=False)
         if pc is None:
             key_str, key_conf, raw_root = None, 0.0, DEFAULT_ROOT_HZ
         else:

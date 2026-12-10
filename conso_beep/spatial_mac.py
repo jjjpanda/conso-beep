@@ -1,9 +1,8 @@
-from . import hostwin
-from . import macos
+from . import hostwin, macos
+from .spatial import BACKGROUND_MUFFLE
 
 MIN_WINDOW_PX = 50
 TAB_SPREAD = 0.4
-BACKGROUND_MUFFLE = 0.70
 
 
 def detect(cwd, parents=None):

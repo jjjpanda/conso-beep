@@ -3,7 +3,6 @@ import http.client
 import http.server
 import io
 import json
-import pathlib
 import re
 import sys
 import threading
@@ -14,11 +13,17 @@ from unittest import mock
 
 import numpy as np
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from conso_beep import audio, beep, daemon, haptics, hostwin, spatial, spatial_linux, spatial_mac
+from conso_beep import (
+    audio,
+    beep,
+    daemon,
+    haptics,
+    hostwin,
+    spatial,
+    spatial_linux,
+    spatial_mac,
+    typing_idle,
+)
 
 
 class BeepCliTest(unittest.TestCase):
@@ -89,6 +94,7 @@ class BeepCliTest(unittest.TestCase):
             self.assertGreater(len(notes), 0, name)
             for timbre in audio.TIMBRES:
                 rendered = audio.render_phrase(440.0, notes, timbre=timbre)
+                assert rendered is not None
                 self.assertLessEqual(len(rendered), audio.SAMPLE_RATE * 0.5, (name, timbre))
 
 
@@ -137,14 +143,14 @@ class AudioDspTest(unittest.TestCase):
 
     def test_render_phrase_single_note_centered_and_compact(self):
         out = audio.render_phrase(440.0, [(0.0, 0.9, 99.0)])
-        self.assertIsNotNone(out)
+        assert out is not None
         np.testing.assert_allclose(out[:, 0], out[:, 1])
         ring = int(audio.SAMPLE_RATE * audio.TIMBRES["sine"][2])
         lead = int(audio.SAMPLE_RATE * audio.LEAD_S)
         self.assertEqual(len(out), lead + ring)
 
         marimba_out = audio.render_phrase(440.0, [(0.0, 0.9, 99.0)], timbre="marimba")
-        self.assertIsNotNone(marimba_out)
+        assert marimba_out is not None
         self.assertLess(len(marimba_out), len(out))
 
     def test_play_notes_constant_power_pan_and_mono_fallback(self):
@@ -183,16 +189,18 @@ class AudioDspTest(unittest.TestCase):
         self.assertEqual(float(np.max(np.abs(played[1][tick_n:tick_n + gap_n]))), 0.0)
 
     def test_play_notes_waits_before_output_and_honors_cancellation(self):
+        def make_gate(lst, value):
+            def gate():
+                lst.append("gate")
+                return value
+            return gate
+
         for allowed in (False, True):
             order = []
-            def gate():
-                order.append("gate")
-                return allowed
-
             with mock.patch.object(audio, "supports_stereo_output", return_value=True), \
-                    mock.patch.object(audio.sd, "play", side_effect=lambda *a, **kw: order.append("play")), \
+                    mock.patch.object(audio.sd, "play", side_effect=lambda *a, o=order, **kw: o.append("play")), \
                     mock.patch.object(audio.sd, "wait") as wait:
-                audio.play_notes(440, 0.25, [(0, 1, 50)], before_play=gate)
+                audio.play_notes(440, 0.25, [(0, 1, 50)], before_play=make_gate(order, allowed))
             self.assertEqual(order, ["gate", "play"] if allowed else ["gate"])
             self.assertEqual(wait.call_count, int(allowed))
 
@@ -349,6 +357,36 @@ class AudioDspTest(unittest.TestCase):
             self.assertIsNone(ring.recent(audio.DAEMON_MIN_MIC_S))
         self.assertFalse(ring.snapshot_status()["active"])
 
+    def test_snapshot_status_does_not_mutate_key_state(self):
+        ring = audio.MicRing()
+        ring.stream = mock.Mock(active=True)
+        sr = audio.SAMPLE_RATE
+        t = np.arange(sr * 2) / sr
+        ring._on_audio((0.05 * np.sin(2 * np.pi * 440.0 * t)[:, None]).astype(np.float32), sr * 2, None, None)
+
+        snap = ring.snapshot_status()
+        self.assertTrue(snap["active"])
+        self.assertEqual((ring._mode, ring._locked_key), ("idle", None))
+
+        ring._mode = "music"
+        ring._locked_key = 0
+        ring._status_cache = None
+        with mock.patch.object(audio, "compute_chroma", return_value=np.zeros(12)):
+            self.assertEqual(ring.snapshot_status()["mode"], "silence")
+        self.assertEqual((ring._mode, ring._locked_key), ("music", 0))
+
+        ring._status_cache = None
+        with mock.patch.object(audio, "compute_chroma", return_value=np.ones(12) / 12), \
+                mock.patch.object(audio, "key_signature_candidates", return_value=[(7, 0.1), (0, 0.05)]):
+            self.assertEqual(ring.snapshot_status()["mode"], "talking")
+        self.assertEqual((ring._mode, ring._locked_key), ("music", 0))
+
+        ring._status_cache = None
+        with mock.patch.object(audio, "compute_chroma", return_value=np.ones(12) / 12), \
+                mock.patch.object(audio, "key_signature_candidates", return_value=[(7, 0.9), (0, 0.5)]):
+            self.assertEqual(ring.snapshot_status()["key"], audio.KEY_SIGNATURES[7])
+        self.assertEqual((ring._mode, ring._locked_key), ("music", 0))
+
 
 class DaemonHttpTest(unittest.TestCase):
     @contextlib.contextmanager
@@ -401,7 +439,7 @@ class DaemonHttpTest(unittest.TestCase):
             status, html = self._http("GET", port, "/")
             self.assertEqual(status, 200)
             m = re.search(r'const TOKEN = "([0-9a-f]+)";', html.decode("utf-8"))
-            self.assertIsNotNone(m)
+            assert m is not None
             token = m.group(1)
             try:
                 yield port, token, played, played_event
@@ -636,7 +674,7 @@ class DaemonHttpTest(unittest.TestCase):
                 waiting = threading.Event()
                 quiet = threading.Event()
 
-                def typing_wait(stop, *, since=None):
+                def typing_wait(stop, *, since=None, waiting=waiting, quiet=quiet):
                     waiting.set()
                     while not quiet.wait(0.01):
                         if stop():
@@ -688,32 +726,115 @@ class DaemonHttpTest(unittest.TestCase):
             self.daemon_thread.join(timeout=2.0)
             self.assertFalse(self.daemon_thread.is_alive())
 
+    def _wait_for_queue_clear(self, port):
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            _, body = self._http("GET", port, "/api/status")
+            if json.loads(body)["queue"] == 0:
+                return 0
+            time.sleep(0.01)
+        _, body = self._http("GET", port, "/api/status")
+        return json.loads(body)["queue"]
+
+    def _run_mute_or_shutdown_while_waiting(self, mute):
+        waiting = threading.Event()
+        quiet = threading.Event()
+
+        def typing_wait(stop, *, since=None, waiting=waiting, quiet=quiet):
+            waiting.set()
+            while not quiet.wait(0.01):
+                if stop():
+                    return False
+            return not stop()
+
+        with self.running_daemon(typing_wait=typing_wait) as (port, token, played, _ev):
+            self._http("POST", port, "/api/play", {"argv": ["--wait-idle", "--", *beep.MELODIES["done"]]})
+            self.assertTrue(waiting.wait(2.0))
+            if mute:
+                self._http("POST", port, "/api/controls", {"muted": True}, {"X-Conso-Token": token})
+                self.assertEqual(self._wait_for_queue_clear(port), 0)
+                self.assertEqual(played, [])
+            self._http("POST", port, "/api/stop", {}, {"X-Conso-Token": token})
+            self.daemon_thread.join(timeout=2.0)
+            self.assertFalse(self.daemon_thread.is_alive())
+            self.assertEqual(played, [])
+
     def test_mute_and_shutdown_while_waiting_for_typing(self):
         for mute in (False, True):
             with self.subTest(mute=mute):
-                waiting = threading.Event()
-                quiet = threading.Event()
-                finished = threading.Event()
+                self._run_mute_or_shutdown_while_waiting(mute)
 
-                def typing_wait(stop, *, since=None):
-                    waiting.set()
-                    while not quiet.wait(0.01):
-                        if stop():
-                            return False
-                    return not stop()
+    def _assert_serialized_playback(self, first_payload, second_payload):
+        first_started = threading.Event()
+        release_first = threading.Event()
+        active = 0
+        max_active = 0
+        order = []
+        lock = threading.Lock()
 
-                with mock.patch.object(audio.MicRing, "unmute_playback", side_effect=finished.set), \
-                        self.running_daemon(typing_wait=typing_wait) as (port, token, played, _ev):
-                    self._http("POST", port, "/api/play", {"argv": ["--wait-idle", "--", *beep.MELODIES["done"]]})
-                    self.assertTrue(waiting.wait(2.0))
-                    if mute:
-                        self._http("POST", port, "/api/controls", {"muted": True}, {"X-Conso-Token": token})
-                        self.assertTrue(finished.wait(2.0))
-                        self.assertEqual(played, [])
-                    self._http("POST", port, "/api/stop", {}, {"X-Conso-Token": token})
-                    self.daemon_thread.join(timeout=2.0)
-                    self.assertFalse(self.daemon_thread.is_alive())
-                    self.assertEqual(played, [])
+        def blocking_play(data, _sr, latency=None):
+            nonlocal active, max_active
+            with lock:
+                active += 1
+                max_active = max(max_active, active)
+                idx = len(order)
+                order.append(len(data))
+            try:
+                if idx == 0:
+                    first_started.set()
+                    release_first.wait(2.0)
+            finally:
+                with lock:
+                    active -= 1
+
+        with self.running_daemon() as (port, _token, _played, _ev), \
+                mock.patch.object(audio.sd, "play", side_effect=blocking_play):
+            self._http("POST", port, "/api/play", first_payload)
+            self.assertTrue(first_started.wait(2.0))
+            self._http("POST", port, "/api/play", second_payload)
+            time.sleep(0.05)
+            self.assertEqual(len(order), 1)
+            release_first.set()
+            deadline = time.monotonic() + 2.0
+            while len(order) < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+        self.assertEqual(max_active, 1)
+        self.assertEqual(len(order), 2)
+        self.assertLess(order[0], order[1])
+
+    def test_dashboard_play_waits_for_active_queued_playback(self):
+        self._assert_serialized_playback(
+            {"argv": ["--root", "440", "--", "0,0.8,50"]},
+            {"notes": "0,0.8,50 4,0.8,50", "use_mic": False},
+        )
+
+    def test_dashboard_plays_serialize_without_overlap(self):
+        self._assert_serialized_playback(
+            {"notes": "0,0.8,50", "use_mic": False},
+            {"notes": "0,0.8,50 4,0.8,50", "use_mic": False},
+        )
+
+    def test_pending_dashboard_play_blocks_idle_expiry(self):
+        state = daemon._Daemon(None, None, {})
+        stale = time.monotonic() - daemon.DAEMON_IDLE_S - 1
+        state.enqueue_dashboard(mock.Mock(notes=[(0, 0.8, 50)]))
+        state.activity["ts"] = stale
+        with mock.patch.object(daemon, "idle_seconds", return_value=None):
+            self.assertFalse(state.idle_expired())
+            self.assertEqual(state.status()["controls"]["idle_remaining_s"], daemon.DAEMON_IDLE_S)
+            state.dashboard_queue.put(None)
+            with mock.patch.object(state, "play_request"):
+                state.dashboard_loop()
+            self.assertEqual(state.activity["playing"], 0)
+            state.activity["ts"] = stale
+            self.assertTrue(state.idle_expired())
+
+    def test_daemon_without_wait_idle_or_status_does_not_init_typing_idle(self):
+        with mock.patch.object(typing_idle, "_idle_source", None), \
+                mock.patch.object(typing_idle, "_platform_idle_seconds", return_value=lambda: 10.0) as init, \
+                self.running_daemon(notes=["0,0.8,50"]) as (_port, _token, _played, played_event):
+            self.assertTrue(played_event.wait(2.0))
+        init.assert_not_called()
 
     def test_bind_failure_plays_in_process(self):
         for flags, waits in (([], 0), (["--wait-idle"], 1)):
@@ -806,19 +927,19 @@ class DispatchPlayTest(unittest.TestCase):
     def test_fallback_spawns_listener_when_daemon_unavailable(self):
         args = beep.build_arg_parser().parse_args(["--root", "440", "--", "0,0.8,50"])
         placement = (0.5, 0.0, 0)
-        self.enterContext(mock.patch.object(beep, "lineage", return_value=[42, 7]))
-        expected = ["--listen", *beep.play_argv(args, placement, args.notes)]
-        self.assertIn("--lineage=42,7", expected)
-        for status in (None, 500):
-            with mock.patch.object(beep, "http_post_json", return_value=(status, None)), \
+        with mock.patch.object(beep, "lineage", return_value=[42, 7]):
+            expected = ["--listen", *beep.play_argv(args, placement, args.notes)]
+            self.assertIn("--lineage=42,7", expected)
+            for status in (None, 500):
+                with mock.patch.object(beep, "http_post_json", return_value=(status, None)), \
+                        mock.patch.object(beep, "spawn_detached") as spawn:
+                    beep.dispatch_play(args, placement, args.notes)
+                spawn.assert_called_once_with(expected)
+
+            with mock.patch.object(beep, "http_post_json", return_value=(200, {"ok": True})), \
                     mock.patch.object(beep, "spawn_detached") as spawn:
                 beep.dispatch_play(args, placement, args.notes)
-            spawn.assert_called_once_with(expected)
-
-        with mock.patch.object(beep, "http_post_json", return_value=(200, {"ok": True})), \
-                mock.patch.object(beep, "spawn_detached") as spawn:
-            beep.dispatch_play(args, placement, args.notes)
-        spawn.assert_not_called()
+            spawn.assert_not_called()
 
     def test_port_flag_and_env_validation_and_forwarding(self):
         parser = beep.build_arg_parser()
@@ -839,13 +960,13 @@ class DispatchPlayTest(unittest.TestCase):
 
         args = parser.parse_args(["--root", "440", "--", "0,0.8,50"])
         placement = (0.0, 0.0, 0)
-        self.enterContext(mock.patch.object(beep, "lineage", return_value=[42]))
-        expected = beep.play_argv(args, placement, args.notes)
-        with mock.patch.object(beep, "http_post_json", return_value=(None, None)) as post, \
-                mock.patch.object(beep, "spawn_detached") as spawn:
-            beep.dispatch_play(args, placement, args.notes, port=51234)
-        self.assertEqual(post.call_args.kwargs["port"], 51234)
-        spawn.assert_called_once_with(["--listen", "--port=51234", *expected])
+        with mock.patch.object(beep, "lineage", return_value=[42]):
+            expected = beep.play_argv(args, placement, args.notes)
+            with mock.patch.object(beep, "http_post_json", return_value=(None, None)) as post, \
+                    mock.patch.object(beep, "spawn_detached") as spawn:
+                beep.dispatch_play(args, placement, args.notes, port=51234)
+            self.assertEqual(post.call_args.kwargs["port"], 51234)
+            spawn.assert_called_once_with(["--listen", "--port=51234", *expected])
 
         with mock.patch.object(daemon, "serve", return_value=0) as serve:
             self.assertEqual(beep.main(["--listen", "--port", "51234"]), 0)
@@ -982,7 +1103,7 @@ class MacBackendTest(unittest.TestCase):
         tabs[0].update(kCGWindowIsOnscreen=True, kCGWindowBounds={"X": 100, "Y": 100, "Width": 800, "Height": 600})
         groups = mock.Mock(return_value=[["other"], titles])
 
-        def detect(cwd, front_space=3):
+        def detect(cwd, front_space: int | None = 3):
             with mock.patch("conso_beep.macos.window_list", return_value=tabs), \
                     mock.patch("conso_beep.macos.displays", return_value=SIDE_BY_SIDE), \
                     mock.patch("conso_beep.macos.managed_spaces", return_value=self.SPACES), \
@@ -993,7 +1114,7 @@ class MacBackendTest(unittest.TestCase):
                 return spatial_mac.detect(cwd)
 
         self.assertEqual(detect("/w/notes"), (-1.0, 0.0, 0, "monitor 1/2, tab 1/4 [notes]"))
-        for i, (title, pan) in enumerate(zip(titles[1:], (-0.7333, -0.4667, -0.2)), 2):
+        for i, (title, pan) in enumerate(zip(titles[1:], (-0.7333, -0.4667, -0.2), strict=True), 2):
             p, muffle, ticks, label = detect(f"/w/{title}")
             self.assertAlmostEqual(p, pan, places=3)
             self.assertEqual((muffle, ticks, label), (0.70, 1, f"background tab, tab {i}/4 [{title}]"))
@@ -1024,8 +1145,8 @@ class LinuxBackendTest(unittest.TestCase):
         tree = {"type": "root", "nodes": [{"type": "output", "name": "R", "nodes": [
             {"type": "workspace", "name": name, "num": num,
              "nodes": [{"id": 11, "pid": 30, "app_id": "foot", "name": "foo"}]}]}]}
-        outputs = [{"name": n, "active": True, "rect": {"x": l, "y": t, "width": r - l, "height": b - t}}
-                   for n, l, t, r, b in SIDE_BY_SIDE]
+        outputs = [{"name": n, "active": True, "rect": {"x": left, "y": t, "width": r - left, "height": b - t}}
+                   for n, left, t, r, b in SIDE_BY_SIDE]
         replies = {"get_tree": tree, "get_outputs": outputs,
                    "get_workspaces": [{"name": n, "num": k, "focused": f, "visible": v} for n, k, f, v in workspaces]}
         with mock.patch.dict("os.environ", {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/s"}), \

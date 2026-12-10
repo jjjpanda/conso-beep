@@ -85,7 +85,7 @@ class Display:
 
     def cardinals(self, win, name):
         value, fmt = self._prop(win, name)
-        return value if fmt == 32 else []
+        return value if fmt == 32 and isinstance(value, list) else []
 
     def text(self, win, name):
         value, _fmt = self._prop(win, name)

@@ -9,14 +9,21 @@ import socket
 import subprocess
 import sys
 
+from .constants import (
+    DAEMON_PORT,
+    DEFAULT_GAIN,
+    DEFAULT_ROOT_HZ,
+    MAX_RECORD_SECONDS,
+    MAX_ROOT_HZ,
+    MAX_TICKS,
+    TONES,
+)
+
 DEFAULT_AUTO_KEY_SECONDS = 2.0
 DEFAULT_AVOID_SPEECH_SECONDS = 1.5
 DEFAULT_MIC_SECONDS = 2.0
-MAX_ROOT_HZ = 20000.0
-TONES = ("marimba", "sine")
-MAX_RECORD_SECONDS = 30.0
+MAX_INPUT_ROOT_HZ = 20000.0
 NOTE_LIMITS = ((-48.0, 48.0, "semitones"), (0.0, 1.0, "vol"), (0.0, 10000.0, "ms"))
-DAEMON_PORT = 47392
 DAEMON_TIMEOUT_S = 0.25
 
 NOTE_LETTER_SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
@@ -56,9 +63,9 @@ def parse_root(root_arg):
             hz = parse_note_name(root_arg)
         except (ValueError, OverflowError):
             hz = math.nan
-    if not 0 < hz <= MAX_ROOT_HZ:
+    if not 0 < hz <= MAX_INPUT_ROOT_HZ:
         raise argparse.ArgumentTypeError(
-            f"--root must be a Hz number in (0, {MAX_ROOT_HZ:g}] or note name (e.g. 523.25, C5, F#4): got {root_arg!r}"
+            f"--root must be a Hz number in (0, {MAX_INPUT_ROOT_HZ:g}] or note name (e.g. 523.25, C5, F#4): got {root_arg!r}"
         )
     return hz
 
@@ -68,7 +75,7 @@ def parse_clamped_float(lo, hi, name):
         try:
             val = float(arg)
         except ValueError:
-            raise argparse.ArgumentTypeError(f"{name} must be a number between {lo} and {hi}: got {arg!r}")
+            raise argparse.ArgumentTypeError(f"{name} must be a number between {lo} and {hi}: got {arg!r}") from None
         if not math.isfinite(val) or val < lo or val > hi:
             raise argparse.ArgumentTypeError(f"{name} must be between {lo} and {hi}: got {arg!r}")
         return val
@@ -81,7 +88,7 @@ def parse_positive_float(hi, name):
         try:
             val = float(arg)
         except ValueError:
-            raise argparse.ArgumentTypeError(f"{name} must be a number in (0, {hi}]: got {arg!r}")
+            raise argparse.ArgumentTypeError(f"{name} must be a number in (0, {hi}]: got {arg!r}") from None
         if not math.isfinite(val) or val <= 0.0 or val > hi:
             raise argparse.ArgumentTypeError(f"{name} must be in (0, {hi}]: got {arg!r}")
         return val
@@ -93,7 +100,7 @@ def parse_note(arg):
     parts = arg.split(",")
     if len(parts) != 3:
         raise argparse.ArgumentTypeError(f"expected semitones,vol,ms: got {arg!r}")
-    return tuple(parse_clamped_float(*limits)(p) for limits, p in zip(NOTE_LIMITS, parts))
+    return tuple(parse_clamped_float(*limits)(p) for limits, p in zip(NOTE_LIMITS, parts, strict=True))
 
 
 def parse_port(arg):
@@ -128,13 +135,13 @@ def build_arg_parser():
     parser = BeepArgumentParser(
         prog="beep.py",
         epilog=f"Mic SECONDS is capped at {MAX_RECORD_SECONDS:g}: a fresh recording with --sync, "
-               "otherwise a lookback over audio the daemon already heard. Without a mic mode or --volume, volume is 0.25. "
+               f"otherwise a lookback over audio the daemon already heard. Without a mic mode or --volume, volume is {DEFAULT_GAIN:g}. "
                "Notes must follow --, e.g. beep.py --root 440 -- -3,0.7,90",
     )
     root_group = parser.add_mutually_exclusive_group(required=False)
     root_group.add_argument("--root", type=parse_root, default=None,
-                            help=f"Hz number (523.25) or note name (C5, F#4, Bb3); default 440, max {MAX_ROOT_HZ:g}, "
-                                 "folded by octaves into 420-840 Hz")
+                            help=f"Hz number (523.25) or note name (C5, F#4, Bb3); default {DEFAULT_ROOT_HZ:g}, max {MAX_INPUT_ROOT_HZ:g}, "
+                                 f"folded by octaves into {MAX_ROOT_HZ / 2:g}-{MAX_ROOT_HZ:g} Hz")
     root_group.add_argument("--auto-key", nargs="?", type=parse_positive_float(MAX_RECORD_SECONDS, "--auto-key"),
                             const=DEFAULT_AUTO_KEY_SECONDS, default=None, metavar="SECONDS",
                             help=f"record SECONDS (default {DEFAULT_AUTO_KEY_SECONDS}) of mic audio, "
@@ -142,7 +149,7 @@ def build_arg_parser():
     root_group.add_argument("--avoid-speech", nargs="?", type=parse_positive_float(MAX_RECORD_SECONDS, "--avoid-speech"),
                             const=DEFAULT_AVOID_SPEECH_SECONDS, default=None, metavar="SECONDS",
                             help=f"record SECONDS (default {DEFAULT_AVOID_SPEECH_SECONDS}) of mic audio, "
-                                 "use quietest region in 420-840 Hz as root")
+                                 f"use quietest region in {MAX_ROOT_HZ / 2:g}-{MAX_ROOT_HZ:g} Hz as root")
     root_group.add_argument("--mic", nargs="?", type=parse_positive_float(MAX_RECORD_SECONDS, "--mic"),
                             const=DEFAULT_MIC_SECONDS, default=None, metavar="SECONDS",
                             help=f"record SECONDS (default {DEFAULT_MIC_SECONDS}) of mic audio, "
@@ -151,11 +158,11 @@ def build_arg_parser():
                         help="stereo pan from -1.0 (left) to 1.0 (right); overrides auto-detection")
     parser.add_argument("--muffle", type=parse_clamped_float(0.0, 1.0, "--muffle"), default=None,
                         help="muffle amount from 0.0 (clear) to 1.0 (behind a wall); overrides auto-detection")
-    parser.add_argument("--ticks", type=int, choices=range(4), default=None,
+    parser.add_argument("--ticks", type=int, choices=range(MAX_TICKS + 1), default=None,
                         help="clicks before the melody (virtual-desktop distance); overrides auto-detection")
     parser.add_argument("--default-root", type=parse_root, default=None, metavar="ROOT",
                         help="fallback root: with no mic mode and no --root, or when the mic is unavailable, "
-                             "silent, or has no clear quiet region; default 440")
+                             f"silent, or has no clear quiet region; default {DEFAULT_ROOT_HZ:g}")
     parser.add_argument("--tone", choices=TONES, default=None,
                         help="tone to play; overrides the automatic choice")
     parser.add_argument("--volume", type=parse_clamped_float(0.0, 1.0, "--volume"), default=None,
@@ -296,15 +303,15 @@ def spawn_detached(beep_args: list[str]) -> None:
 
 def dispatch_play(args, placement, notes, port=DAEMON_PORT, parents=None):
     if args.sync:
-        from . import audio
-        from . import haptics
+        from . import audio, haptics
 
         if args.wait_idle:
             from .typing_idle import wait_for_idle
 
             gate = wait_for_idle
         else:
-            gate = lambda: True
+            def gate() -> bool:
+                return True
 
         root_hz, gain, timbre = audio.resolve_mic(args)
         audio.play_notes(root_hz, gain, notes, *placement, timbre=timbre,

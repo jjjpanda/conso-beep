@@ -6,8 +6,6 @@ import time
 
 from .audio import CLICK_GAP_MS, TICK_MS
 
-IOKIT = "/System/Library/Frameworks/IOKit.framework/IOKit"
-MULTITOUCH = "/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport"
 ACTUATION_ID = 6
 TAP_INTERVAL_S = (TICK_MS + CLICK_GAP_MS) / 1000
 
@@ -40,7 +38,8 @@ def _open_actuator():
     from .hostwin import bind
 
     u32, vp = ctypes.c_uint32, ctypes.c_void_p
-    io, mt = ctypes.CDLL(IOKIT), ctypes.CDLL(MULTITOUCH)
+    io = ctypes.CDLL(macos.FRAMEWORK.format("IOKit"))
+    mt = ctypes.CDLL(macos.PRIVATE_FRAMEWORK.format("MultitouchSupport"))
     matching = bind(io, "IOServiceMatching", vp, ctypes.c_char_p)(b"AppleMultitouchDevice")
     services = u32()
     if bind(io, "IOServiceGetMatchingServices", ctypes.c_int, u32, vp, ctypes.POINTER(u32))(

@@ -8,6 +8,9 @@ version = "0.1.0"
 requires-python = ">=3.10"
 dependencies = ["numpy", "sounddevice"]
 
+[project.optional-dependencies]
+dev = ["ruff", "pyright"]
+
 [project.scripts]
 conso-beep = "conso_beep.beep:main"
 
@@ -16,3 +19,13 @@ include = ["conso_beep"]
 
 [tool.setuptools.package-data]
 conso_beep = ["dashboard.html"]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "W", "I", "B", "UP"]
+
+[tool.pyright]
+pythonVersion = "3.10"
+include = ["conso_beep", "beep.py", "tests"]

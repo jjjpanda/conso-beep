@@ -1,0 +1,11 @@
+DAEMON_PORT = 47392
+MAX_RECORD_SECONDS = 30.0
+DEFAULT_GAIN = 0.25
+DEFAULT_ROOT_HZ = 440.0
+MAX_ROOT_HZ = 840.0
+MAX_TICKS = 3
+TIMBRES = {
+    "sine": (((1, 1.0, 0.15), (2, 0.05, 0.035)), 0.005, 0.34),
+    "marimba": (((1, 1.0, 0.075), (2, 0.06, 0.022), (4, 0.22, 0.012)), 0.002, 0.22),
+}
+TONES = tuple(TIMBRES)

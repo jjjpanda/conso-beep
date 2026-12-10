@@ -9,15 +9,14 @@ import socket
 import sys
 import threading
 import time
+from typing import cast
 
 import sounddevice as sd
 
-from . import audio
-from . import haptics
-from . import hostwin
+from . import audio, haptics, hostwin
+from .constants import DAEMON_PORT
 from .typing_idle import TYPING_IDLE_S, idle_seconds, wait_for_idle
 
-DAEMON_PORT = 47392
 DAEMON_IDLE_S = 600
 DAEMON_MAX_MSG_BYTES = 65536
 DASHBOARD_HTML = pathlib.Path(__file__).with_name("dashboard.html")
@@ -26,10 +25,12 @@ DASHBOARD_HTML = pathlib.Path(__file__).with_name("dashboard.html")
 class _DaemonHTTPServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
+    state: "_Daemon"
 
     def server_bind(self):
-        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
         super().server_bind()
 
 
@@ -41,15 +42,17 @@ class _Daemon:
         self.token = secrets.token_hex(16)
         self.controls = {"muted": False, "gain_override": None, "keep_alive": False}
         self.state_lock = threading.Lock()
-        self.activity = {"ts": time.monotonic(), "pending": 0}
+        self.playback_lock = threading.Lock()
+        self.activity = {"ts": time.monotonic(), "pending": 0, "playing": 0}
         self.stop_event = threading.Event()
         self.mic = audio.MicRing()
         self.play_queue: queue.Queue = queue.Queue()
+        self.dashboard_queue: queue.Queue = queue.Queue()
         self.waiting = []
 
     def supersede(self, request):
         held = [older for older in self.waiting if not older.started]
-        for older, anchor in zip(held, hostwin.anchors([older.lineage for older in held])):
+        for older, anchor in zip(held, hostwin.anchors([older.lineage for older in held]), strict=True):
             if anchor is not None and anchor in request.lineage:
                 older.superseded = True
                 request.queued_at = min(request.queued_at, older.queued_at)
@@ -65,20 +68,18 @@ class _Daemon:
             self.activity["pending"] += 1
             self.play_queue.put(request)
 
+    def enqueue_dashboard(self, request):
+        request.superseded = False
+        request.started = False
+        with self.state_lock:
+            request.queued_at = time.monotonic()
+            self.activity["ts"] = request.queued_at
+            self.activity["playing"] += 1
+            self.dashboard_queue.put(request)
+
     def cancelled(self):
         with self.state_lock:
             return self.stop_event.is_set() or self.controls["muted"]
-
-    def ready_to_play(self, request):
-        if request.wait_idle and not wait_for_idle(lambda: self.cancelled() or request.superseded,
-                                                   since=request.queued_at):
-            return False
-        with self.state_lock:
-            if getattr(request, "superseded", False):
-                return False
-            request.started = True
-        self.mic.mute_playback()
-        return True
 
     def current_gain(self, request):
         with self.state_lock:
@@ -97,32 +98,43 @@ class _Daemon:
             with self.state_lock:
                 if self.controls["muted"] or getattr(request, "superseded", False):
                     return
-            root_hz, gain, timbre = self.mic.resolve_for_args(
-                request,
-                timbre_override=getattr(request, "timbre_override", None),
-            )
-            placement = self.resolve_spatial_fn(request)
-            gate = haptics.with_taps(lambda: self.ready_to_play(request), placement[2])
+            if request.wait_idle and not wait_for_idle(
+                lambda: self.cancelled() or request.superseded,
+                since=request.queued_at,
+            ):
+                return
+            with self.playback_lock:
+                with self.state_lock:
+                    if self.stop_event.is_set() or self.controls["muted"] or getattr(request, "superseded", False):
+                        return
+                    request.started = True
+                root_hz, gain, timbre = self.mic.resolve_for_args(
+                    request,
+                    timbre_override=getattr(request, "timbre_override", None),
+                )
+                placement = self.resolve_spatial_fn(request)
+                gate = haptics.with_taps(lambda: True, placement[2])
 
-            def play():
-                audio.play_notes(root_hz, gain, request.notes, *placement, wait=True, timbre=timbre,
-                                 before_play=gate, get_gain=lambda: self.current_gain(request))
+                def play():
+                    audio.play_notes(root_hz, gain, request.notes, *placement, wait=True, timbre=timbre,
+                                     before_play=gate, get_gain=lambda: self.current_gain(request))
 
-            try:
-                play()
-            except sd.PortAudioError:
-                self.mic.close()
-                sd._terminate()
-                sd._initialize()
-                play()
-            finally:
-                self.mic.unmute_playback()
+                self.mic.mute_playback()
+                try:
+                    play()
+                except sd.PortAudioError:
+                    self.mic.close()
+                    sd._terminate()
+                    sd._initialize()
+                    play()
+                finally:
+                    self.mic.unmute_playback()
         except Exception as e:
             print(f"[beep] daemon playback error: {e!r}", file=sys.stderr)
 
-    def worker_loop(self):
+    def _drain_queue(self, q, on_done):
         while True:
-            request = self.play_queue.get()
+            request = q.get()
             if request is None:
                 break
             try:
@@ -131,15 +143,28 @@ class _Daemon:
                 self.play_request(request)
             finally:
                 with self.state_lock:
-                    self.waiting.remove(request)
-                    self.activity["pending"] -= 1
+                    on_done(request)
                     self.activity["ts"] = time.monotonic()
+
+    def worker_loop(self):
+        def finish(request):
+            self.waiting.remove(request)
+            self.activity["pending"] -= 1
+
+        self._drain_queue(self.play_queue, finish)
+
+    def dashboard_loop(self):
+        def finish(_request):
+            self.activity["playing"] -= 1
+
+        self._drain_queue(self.dashboard_queue, finish)
 
     def idle_expired(self):
         with self.state_lock:
             return (
                 not self.controls["keep_alive"]
                 and self.activity["pending"] == 0
+                and self.activity["playing"] == 0
                 and (time.monotonic() - self.activity["ts"]) >= DAEMON_IDLE_S
             )
 
@@ -149,7 +174,7 @@ class _Daemon:
             ctrl = dict(self.controls)
             if ctrl["keep_alive"]:
                 idle_remaining = None
-            elif self.activity["pending"]:
+            elif self.activity["pending"] or self.activity["playing"]:
                 idle_remaining = DAEMON_IDLE_S
             else:
                 idle_remaining = max(0, round(DAEMON_IDLE_S - (time.monotonic() - self.activity["ts"])))
@@ -225,7 +250,7 @@ class _Daemon:
             if queued:
                 self.enqueue(request)
             else:
-                threading.Thread(target=self.play_request, args=(request,), daemon=True).start()
+                self.enqueue_dashboard(request)
         return 200, {"ok": True, "muted": muted}
 
     @staticmethod
@@ -264,11 +289,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
     @property
+    def _daemon_server(self) -> _DaemonHTTPServer:
+        return cast(_DaemonHTTPServer, self.server)
+
+    @property
     def state(self) -> _Daemon:
-        return self.server.state
+        return self._daemon_server.state
 
     def _valid_origin_and_host(self):
-        bound = self.server.server_port
+        bound = self._daemon_server.server_port
         host = (self.headers.get("Host") or "").strip().lower()
         allowed_hosts = {f"127.0.0.1:{bound}", f"localhost:{bound}", "127.0.0.1", "localhost"}
         if host not in allowed_hosts:
@@ -374,7 +403,9 @@ def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, r
         ready_event.set()
 
     worker = threading.Thread(target=state.worker_loop, daemon=True)
+    dashboard_worker = threading.Thread(target=state.dashboard_loop, daemon=True)
     worker.start()
+    dashboard_worker.start()
 
     try:
         if args.notes:
@@ -387,7 +418,9 @@ def serve(args, parse_request, resolve_spatial_fn, melodies, port=DAEMON_PORT, r
         state.stop_event.set()
         server.server_close()
         state.play_queue.put(None)
+        state.dashboard_queue.put(None)
         worker.join(timeout=5.0)
+        dashboard_worker.join(timeout=5.0)
         state.mic.close()
 
     return 0

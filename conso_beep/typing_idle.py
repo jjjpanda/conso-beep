@@ -21,6 +21,8 @@ def required_pause(waited_s):
 
 
 def _windows_idle_seconds():
+    if sys.platform != "win32":
+        raise OSError("Windows only")
     import ctypes
     from ctypes import wintypes as wt
 
@@ -66,7 +68,7 @@ def _evdev_idle_seconds():
         paths = set(_evdev_input_paths())
         for path in paths - set(fds.values()):
             try:
-                fds[os.open(path, os.O_RDONLY | os.O_NONBLOCK)] = path
+                fds[os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))] = path
                 last[0] = time.monotonic()
             except OSError:
                 pass
@@ -118,7 +120,19 @@ def _platform_idle_seconds():
     return lambda: None
 
 
-idle_seconds = _platform_idle_seconds()
+_idle_source = None
+_idle_lock = threading.Lock()
+
+
+def idle_seconds():
+    global _idle_source
+    source = _idle_source
+    if source is None:
+        with _idle_lock:
+            if _idle_source is None:
+                _idle_source = _platform_idle_seconds()
+            source = _idle_source
+    return source()
 
 
 def wait_for_idle(cancelled=lambda: False, *, since=None):

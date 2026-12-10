@@ -234,8 +234,9 @@ if sys.platform == "win32":
         return None
 
     def _find_host_hwnd(cwd: str | pathlib.Path | None, parents: dict[int, int] | None = None) -> int | None:
-        procs = snapshot_processes() if parents is None else None
+        procs = None
         if parents is None:
+            procs = snapshot_processes()
             parents = parents_from(procs)
         windows = _enum_app_windows()
         if not windows:
@@ -355,6 +356,8 @@ if sys.platform == "win32":
 
 
 def detect(cwd: str | pathlib.Path, parents: dict[int, int] | None = None) -> tuple[float, float, int, str]:
+    if sys.platform != "win32":
+        return (0.0, 0.0, 0, "unsupported")
     hwnd = _find_host_hwnd(cwd, parents=parents)
     if not hwnd:
         return (0.0, 0.0, 0, "no window")

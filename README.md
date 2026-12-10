@@ -31,6 +31,11 @@ X11 needs `libXss.so.1` for typing pauses and `libXinerama.so.1` for panning.
 - With macOS native tabs, background tabs sound muffled and pan by tab position.
 - Wayland typing pauses need the `input` group.
 
+## Privacy & permissions
+
+- **Microphone (`--mic`, `--auto-key`, `--avoid-speech`)**: keeps the default mic open in a 30-second in-memory rolling buffer until the daemon exits (10 idle minutes, or indefinitely with `Keep Alive`). Audio stays in memory and is never saved or sent over the network, though an open stream triggers OS mic indicators and can switch Bluetooth headsets to hands-free mode.
+- **Linux `input` group (Wayland `--wait-idle`)**: grants every process under your user read access to raw `/dev/input/event*` keyboard and pointer devices. `conso-beep` opens those devices lazily (only when `--wait-idle` or the dashboard status endpoint is used) and discards the event bytes; skip the `input` group if you do not want user-level raw input access.
+
 ## CLI
 
 ```bash

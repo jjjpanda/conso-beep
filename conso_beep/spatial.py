@@ -4,8 +4,10 @@ import re
 import sys
 import threading
 
+from .constants import MAX_TICKS
+
 MONITOR_PAN_WIDTH = 0.6
-MAX_TICKS = 3
+BACKGROUND_MUFFLE = 0.70
 DETECT_TIMEOUT_S = 1.0
 
 
@@ -99,9 +101,9 @@ def resolve_spatial_values(
     if on_current_desktop is False:
         if desktop_delta is not None and desktop_delta != 0:
             pan = -1.0 if desktop_delta < 0 else 1.0
-            muffle = min(1.0, 0.70 + 0.15 * (abs(desktop_delta) - 1))
+            muffle = min(1.0, BACKGROUND_MUFFLE + 0.15 * (abs(desktop_delta) - 1))
             return (pan, muffle, min(MAX_TICKS, abs(desktop_delta)), f"desktop {desktop_delta:+d}")
-        return (monitor_pan, 0.70, 1, "other desktop")
+        return (monitor_pan, BACKGROUND_MUFFLE, 1, "other desktop")
     return (monitor_pan, 0.0, 0, mon_label)
 
 
