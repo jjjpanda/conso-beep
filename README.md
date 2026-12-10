@@ -93,9 +93,3 @@ Add to `~/.claude/settings.json`, replacing `/abs/path/to/conso-beep` with the o
 - **Microphone (`--mic`, `--auto-key`, `--avoid-speech`)**: Keeps the default mic open in a 30-second in-memory rolling buffer until the daemon exits. Audio stays in memory and is never saved or sent over the network, though an open stream triggers OS mic indicators and can switch Bluetooth headsets to hands-free mode.
 - **macOS**: Grant your editor or terminal **Screen Recording** (window titles) and **Accessibility** (tab order), then restart it.
 - **Linux Wayland (`--wait-idle`)**: Requires membership in the `input` group, which grants your user read access to `/dev/input/event*` devices. Devices are opened lazily only when `--wait-idle` or `/api/status` is used, and event bytes are discarded.
-
-## Tests
-
-```bash
-python -m unittest discover -s tests -v
-```
