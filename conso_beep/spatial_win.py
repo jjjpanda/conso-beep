@@ -214,11 +214,10 @@ if sys.platform == "win32":
         _user32.GetWindowThreadProcessId(con_hwnd, ctypes.byref(con_pid))
         return _match_ancestor_hwnd(con_pid.value, parents, by_pid, cwd)
 
-    def _env_host_hwnd(
+    def _env_host_windows(
         windows: list[tuple[int, int, str, str]],
         procs: dict[int, tuple[int, str]] | None,
-        cwd: str | pathlib.Path | None,
-    ) -> int | None:
+    ) -> list[tuple[int, str]]:
         if os.environ.get("TERM_PROGRAM") == "vscode" or any(k.startswith("VSCODE_") for k in os.environ):
             if procs is None:
                 procs = snapshot_processes()
@@ -226,12 +225,12 @@ if sys.platform == "win32":
                 (h, t) for h, p, _c, t in windows if procs.get(p, (0, ""))[1].lower() in _VSCODE_EXES
             ]
             if vsc_windows:
-                return pick_best_window(vsc_windows, cwd)
+                return vsc_windows
         if "WT_SESSION" in os.environ:
             wt_windows = [(h, t) for h, _p, c, t in windows if c == "CASCADIA_HOSTING_WINDOW_CLASS"]
             if wt_windows:
-                return pick_best_window(wt_windows, cwd)
-        return None
+                return wt_windows
+        return []
 
     def _find_host_hwnd(cwd: str | pathlib.Path | None, parents: dict[int, int] | None = None) -> int | None:
         procs = None
@@ -246,12 +245,11 @@ if sys.platform == "win32":
         for hwnd, pid, _cls, title in windows:
             by_pid.setdefault(pid, []).append((hwnd, title))
 
-        return (
-            _match_ancestor_hwnd(os.getpid(), parents, by_pid, cwd)
-            or _console_host_hwnd(parents, by_pid, cwd)
-            or _env_host_hwnd(windows, procs, cwd)
-            or pick_best_window([(h, t) for h, _p, _c, t in windows], cwd)
-        )
+        hwnd = _match_ancestor_hwnd(os.getpid(), parents, by_pid, cwd) or _console_host_hwnd(parents, by_pid, cwd)
+        if hwnd is not None:
+            return hwnd
+        hinted = _env_host_windows(windows, procs)
+        return pick_best_window(hinted or [(h, t) for h, _p, _c, t in windows], cwd)
 
     def _get_monitor_pan(hwnd: int) -> tuple[float, int, int]:
         monitors: list[tuple[int, int, int, int, int]] = []

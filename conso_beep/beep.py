@@ -302,10 +302,10 @@ def http_post_json(path, payload, port=DAEMON_PORT, timeout=DAEMON_TIMEOUT_S):
 
 def send_to_daemon(argv, port=DAEMON_PORT):
     try:
-        http_post_json("/api/play", {"argv": argv}, port=port, timeout=DAEMON_TIMEOUT_S)
+        status, _ = http_post_json("/api/play", {"argv": argv}, port=port, timeout=DAEMON_TIMEOUT_S)
     except OSError:
         return False
-    return True
+    return status is None or not 400 <= status < 500
 
 
 def build_root_flags(args) -> list[str]:

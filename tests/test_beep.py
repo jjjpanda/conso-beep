@@ -1039,6 +1039,14 @@ class DispatchPlayTest(unittest.TestCase):
                     beep.dispatch_play(args, placement, args.notes)
                 spawn.assert_not_called()
 
+            for status in (400, 404):
+                with (
+                    mock.patch.object(beep, "http_post_json", return_value=(status, None)),
+                    mock.patch.object(beep, "spawn_detached") as spawn,
+                ):
+                    beep.dispatch_play(args, placement, args.notes)
+                spawn.assert_called_once_with(expected)
+
     def test_port_flag_and_env_validation_and_forwarding(self):
         parser = beep.build_arg_parser()
         for bad in ("0", "65536", "abc"):
@@ -1180,6 +1188,44 @@ class HostWindowTest(unittest.TestCase):
     def test_monitor_of_falls_back_to_nearest(self):
         self.assertEqual(hostwin.monitor_of(SIDE_BY_SIDE, (4000, 100, 4200, 300)), "R")
         self.assertEqual(hostwin.monitor_of(SIDE_BY_SIDE, (-500, 2000, -100, 2200)), "L")
+
+
+if sys.platform == "win32":
+    from conso_beep import spatial_win
+
+    class WinHostWindowTest(unittest.TestCase):
+        WINDOWS = [
+            (1, 10, "Chrome_WidgetWin_1", "work - Visual Studio Code"),
+            (2, 10, "Chrome_WidgetWin_1", "work - Visual Studio Code"),
+            (3, 20, "CASCADIA_HOSTING_WINDOW_CLASS", "bash"),
+            (4, 30, "Notepad", "foo - Notepad"),
+        ]
+        PROCS = {10: (1, "Code.exe"), 20: (1, "WindowsTerminal.exe"), 30: (1, "notepad.exe")}
+
+        def find(self, env, parents=None, console=None, pid=99):
+            with (
+                mock.patch.object(spatial_win, "_enum_app_windows", return_value=self.WINDOWS),
+                mock.patch.object(spatial_win, "snapshot_processes", return_value=self.PROCS),
+                mock.patch.object(spatial_win, "_console_host_hwnd", return_value=console),
+                mock.patch.object(spatial_win.os, "getpid", return_value=pid),
+                mock.patch.dict(spatial_win.os.environ, env, clear=True),
+            ):
+                return spatial_win._find_host_hwnd("C:/work/foo", parents=parents if parents is not None else {})
+
+        def test_ancestor_beats_console_and_env_hint(self):
+            self.assertEqual(self.find({"TERM_PROGRAM": "vscode"}, parents={99: 30, 30: 1}, console=3), 4)
+
+        def test_console_host_beats_env_hint(self):
+            self.assertEqual(self.find({"TERM_PROGRAM": "vscode"}, console=3), 3)
+
+        def test_tied_vscode_hint_stays_within_hinted_windows(self):
+            self.assertIsNone(self.find({"TERM_PROGRAM": "vscode"}))
+
+        def test_windows_terminal_hint_picks_terminal_window(self):
+            self.assertEqual(self.find({"WT_SESSION": "x"}), 3)
+
+        def test_no_hint_picks_best_of_all_windows(self):
+            self.assertEqual(self.find({}), 4)
 
 
 class MacBackendTest(unittest.TestCase):
