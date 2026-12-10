@@ -22,7 +22,7 @@ DASHBOARD_HTML = pathlib.Path(__file__).with_name("dashboard.html")
 
 class _DaemonHTTPServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = False
+    allow_reuse_address = sys.platform != "win32"
     state: "_Daemon"
 
     def server_bind(self):
