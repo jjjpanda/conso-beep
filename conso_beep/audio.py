@@ -63,7 +63,13 @@ KEY_SIGNATURES = [
     "B / G#m",
 ]
 DIATONIC_MASK = np.array([1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1], dtype=float)
+SCALE_DEGREES = (*np.flatnonzero(DIATONIC_MASK).tolist(), 12)
 DIATONIC_WEIGHTS = np.array([1.04, 0.0, 0.96, 0.0, 1.00, 0.98, 0.0, 1.02, 0.0, 1.01, 0.0, 0.95], dtype=float)
+
+
+def snap_to_scale(semitones):
+    octave, offset = divmod(semitones, 12)
+    return 12 * octave + min(SCALE_DEGREES, key=lambda d: (abs(d - offset), d))
 
 
 def semitone_to_hz(root_hz, semitones):
@@ -155,7 +161,7 @@ def render_phrase(root_hz, notes, timbre=DEFAULT_TIMBRE):
     out = np.zeros((total, 2))
     spread = STEREO_SPREAD if len(voiced) > 1 else 0.0
     for k, (semi, vol, onset) in enumerate(voiced):
-        freq, pan = semitone_to_hz(root_hz, semi), spread * (-1) ** k
+        freq, pan = semitone_to_hz(root_hz, snap_to_scale(semi)), spread * (-1) ** k
         place(out, vol * bell(freq, ring, spec.partials, spec.attack_s), onset, pan)
     return out
 

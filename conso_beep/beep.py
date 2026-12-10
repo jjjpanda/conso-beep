@@ -31,13 +31,13 @@ NOTE_NAME_RE = re.compile(r"^([A-Ga-g])([#b]?)(-?\d+)$")
 
 MELODIES: dict[str, tuple[str, ...]] = {
     "done": ("0,0.9,99",),
-    "fail": ("0,0.9,84", "-3,0.95,84", "-6,1,185"),
+    "fail": ("0,0.9,84", "-3,0.95,84", "-7,1,185"),
     "tool-fail": ("5,0.7,90", "-1,0.7,220"),
-    "permission": ("0,0.8,79", "7,0.9,89", "6,1,190"),
-    "question": ("2,0.85,74", "6,0.95,94", "5,1,190"),
+    "permission": ("0,0.8,79", "7,0.9,89", "4,1,190"),
+    "question": ("2,0.85,74", "5,0.95,94", "4,1,190"),
     "idle": ("0,0.9,66", "0,0.9,101", "-5,0.95,72"),
     "auth": ("0,1,60", "7,1,60", "5,1,240"),
-    "alert": ("6,1,84", "1,1,84", "6,1,260"),
+    "alert": ("7,1,84", "2,1,84", "7,1,260"),
 }
 
 
@@ -212,6 +212,13 @@ def build_arg_parser():
     parser.add_argument("--verbose", action="store_true", help="detect and log spatial settings to stderr")
     parser.add_argument("--wait-idle", action="store_true", help="wait for a pause in typing before playing")
     parser.add_argument(
+        "--cooldown",
+        type=parse_clamped_float(0.0, 60.0, "--cooldown"),
+        default=None,
+        metavar="SECONDS",
+        help="minimum seconds between beeps from the same terminal session (default 5, 0 disables)",
+    )
+    parser.add_argument(
         "--sync",
         action="store_true",
         help="play audio synchronously in-process (with stderr logs) instead of via daemon",
@@ -237,7 +244,7 @@ def build_arg_parser():
         nargs="*",
         type=parse_note,
         metavar="semitones,vol,ms",
-        help="semitones from root (-48 to 48); vol 0-1, 0 is a rest; "
+        help="semitones from root (-48 to 48), snapped to the root's major scale; vol 0-1, 0 is a rest; "
         "ms until the next note (0-10000), notes ring past it",
     )
     return parser
@@ -372,7 +379,12 @@ def _spatial_argv(args, placement):
 def play_argv(args, notes, placement=None):
     extra = [
         f"--{flag}={value}"
-        for flag, value in (("volume", args.volume), ("tone", args.tone), ("default-root", args.default_root))
+        for flag, value in (
+            ("volume", args.volume),
+            ("tone", args.tone),
+            ("default-root", args.default_root),
+            ("cooldown", args.cooldown),
+        )
         if value is not None
     ]
     if args.wait_idle:

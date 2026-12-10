@@ -16,6 +16,9 @@ from .constants import DAEMON_PORT
 from .input_idle import INPUT_IDLE_S, idle_seconds, wait_for_idle
 
 DAEMON_IDLE_S = 600
+DEFAULT_COOLDOWN_S = 5.0
+MAX_COOLDOWN_S = 60.0
+COOLDOWN_POLL_S = 0.1
 DAEMON_MAX_MSG_BYTES = 65536
 DASHBOARD_HTML = pathlib.Path(__file__).with_name("dashboard.html")
 
@@ -47,6 +50,7 @@ class _Daemon:
         self.play_queue: queue.Queue = queue.Queue()
         self.dashboard_queue: queue.Queue = queue.Queue()
         self.waiting = []
+        self.played = []
 
     def supersede(self, request):
         held = [older for older in self.waiting if not older.started]
@@ -55,6 +59,29 @@ class _Daemon:
             if anchor is not None and anchor in chain:
                 older.superseded = True
                 request.queued_at = min(request.queued_at, older.queued_at)
+
+    def cooldown_left(self, request):
+        cooldown = DEFAULT_COOLDOWN_S if request.cooldown is None else request.cooldown
+        chain = request.lineage or []
+        if not chain or cooldown <= 0:
+            return 0.0
+        now = time.monotonic()
+        with self.state_lock:
+            self.played = [(pids, ts) for pids, ts in self.played if now - ts < MAX_COOLDOWN_S]
+            played = list(self.played)
+        anchors = hostwin.anchors([pids for pids, _ in played])
+        last = max(
+            (ts for (_, ts), a in zip(played, anchors, strict=True) if a is not None and a in chain), default=None
+        )
+        return 0.0 if last is None else max(0.0, cooldown - (now - last))
+
+    def wait_cooldown(self, request):
+        deadline = time.monotonic() + self.cooldown_left(request)
+        while (left := deadline - time.monotonic()) > 0:
+            if self.cancelled() or request.superseded:
+                return False
+            time.sleep(min(left, COOLDOWN_POLL_S))
+        return True
 
     def enqueue(self, request):
         request.superseded = False
@@ -97,6 +124,8 @@ class _Daemon:
             with self.state_lock:
                 if self.controls["muted"] or getattr(request, "superseded", False):
                     return
+            if not self.wait_cooldown(request):
+                return
             if request.wait_idle and not wait_for_idle(
                 lambda: self.cancelled() or request.superseded,
                 since=request.queued_at,
@@ -135,6 +164,9 @@ class _Daemon:
                     play()
                 finally:
                     self.mic.unmute_playback()
+                    if request.lineage:
+                        with self.state_lock:
+                            self.played.append((request.lineage, time.monotonic()))
         except Exception as e:
             print(f"[beep] daemon playback error: {e!r}", file=sys.stderr)
 

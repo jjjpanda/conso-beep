@@ -87,6 +87,8 @@ Add to `~/.claude/settings.json`, replacing `/abs/path/to/conso-beep` with the o
 - **Ambient audio**: `--mic` matches the room's musical key (`sine`) or avoids speech in `420-840 Hz` (`marimba`), scaling volume to room loudness from a rolling mic buffer. `--tone` and `--default-root` override the defaults.
 - **Spatial awareness**: The daemon pans chimes toward your terminal's monitor (Windows, macOS, X11, Sway, Hyprland), muffles chimes from other desktops or background macOS tabs, and taps Force Touch trackpads on each tick. Hook calls send only process lineage and working directory, then exit immediately.
 - **Typing pause & queueing**: `--wait-idle` waits for a pause in typing (relaxing over time and playing after 5s max). A newer beep from the same terminal session drops older queued ones.
+- **Cooldown**: `--cooldown SECONDS` (default 5, 0 disables) is the minimum gap between beeps from the same terminal session; beeps queued during it collapse to the latest.
+- **Key**: Notes snap to the root's major scale, so melodies stay in key.
 
 ## Platform setup & privacy
 
