@@ -320,6 +320,24 @@ def dispatch_play(args, notes, placement=None, port=DAEMON_PORT):
         )
 
 
+def _clear_daemon(args, parser, port):
+    if args.listen or args.sync or args.melody or args.notes:
+        parser.error("--clear cannot be combined with --listen, --sync, --melody or notes")
+    try:
+        http_post_json("/api/clear", {"lineage": lineage()}, port=port)
+    except OSError:
+        pass
+    return 0
+
+
+def _resolve_cli_placement(args):
+    if args.sync:
+        return resolve_spatial(args)
+    if args.verbose:
+        resolve_spatial(args)
+    return None
+
+
 def main(argv=None):
     parser = build_arg_parser()
     args = parser.parse_args(argv)
@@ -327,13 +345,7 @@ def main(argv=None):
         parser.error("--listen cannot be combined with --sync")
     port = resolve_port(args, parser)
     if args.clear:
-        if args.listen or args.sync or args.melody or args.notes:
-            parser.error("--clear cannot be combined with --listen, --sync, --melody or notes")
-        try:
-            http_post_json("/api/clear", {"lineage": lineage()}, port=port)
-        except OSError:
-            pass
-        return 0
+        return _clear_daemon(args, parser, port)
     if args.melody:
         if args.notes:
             parser.error("--melody cannot be combined with positional notes")
@@ -345,6 +357,5 @@ def main(argv=None):
     if not args.notes:
         parser.error("at least one note or --melody is required unless --listen is set")
 
-    placement = resolve_spatial(args) if (args.sync or args.verbose) else None
-    dispatch_play(args, args.notes, placement=placement, port=port)
+    dispatch_play(args, args.notes, placement=_resolve_cli_placement(args), port=port)
     return 0

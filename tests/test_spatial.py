@@ -1,6 +1,10 @@
+import ctypes
+import sys
+import threading
 import unittest
+from unittest.mock import MagicMock, patch
 
-from conso_beep import hostwin, spatial, spatial_linux, spatial_mac
+from conso_beep import hostwin, spatial, spatial_linux, spatial_mac, spatial_win, x11
 from conso_beep.constants import MAX_TICKS
 
 
@@ -131,3 +135,107 @@ class TestSpatialBackends(unittest.TestCase):
         self.assertEqual(spatial_mac.space_delta(displays, [30]), (2, False))
         self.assertEqual(spatial_mac.space_delta(displays, [99]), (None, None))
         self.assertEqual(spatial_mac.space_delta([], [10]), (None, None))
+
+
+class TestSpatialDurability(unittest.TestCase):
+    def test_detect_spatial_reuses_worker_and_rejects_when_busy(self):
+        started = threading.Event()
+        release = threading.Event()
+        worker = spatial._SpatialWorker()
+        thread_ids: list[int] = []
+
+        def slow_detect(*_args, **_kwargs):
+            thread_ids.append(threading.get_ident())
+            started.set()
+            release.wait(timeout=2.0)
+            return (0.3, 0.0, 0, "ok")
+
+        def fast_detect(*_args, **_kwargs):
+            thread_ids.append(threading.get_ident())
+            return (-0.3, 0.0, 0, "fast")
+
+        with (
+            patch.object(spatial, "_worker", worker),
+            patch.object(spatial, "DETECT_TIMEOUT_S", 0.05),
+            patch.object(spatial, "_detect", side_effect=slow_detect),
+        ):
+            res1 = spatial.detect_spatial("/tmp/a")
+            self.assertEqual(res1, (0.0, 0.0, 0, "timeout"))
+            self.assertTrue(started.wait(timeout=1.0))
+            res2 = spatial.detect_spatial("/tmp/b")
+            self.assertEqual(res2, (0.0, 0.0, 0, "timeout"))
+            release.set()
+
+        if worker._thread is not None:
+            for _ in range(50):
+                if not worker._busy:
+                    break
+                threading.Event().wait(0.01)
+
+        with (
+            patch.object(spatial, "_worker", worker),
+            patch.object(spatial, "_detect", side_effect=fast_detect),
+        ):
+            res3 = spatial.detect_spatial("/tmp/c")
+            self.assertEqual(res3, (-0.3, 0.0, 0, "fast"))
+
+        self.assertEqual(len(thread_ids), 2)
+        self.assertEqual(thread_ids[0], thread_ids[1])
+
+    def test_mac_window_spaces_unavailable_keeps_monitor_pan(self):
+        windows = [
+            {
+                "kCGWindowNumber": 10,
+                "kCGWindowOwnerPID": 100,
+                "kCGWindowOwnerName": "Terminal",
+                "kCGWindowName": "shell",
+                "kCGWindowIsOnscreen": False,
+                "kCGWindowLayer": 0,
+                "kCGWindowAlpha": 1.0,
+                "kCGWindowBounds": {"X": 1920, "Y": 0, "Width": 800, "Height": 600},
+            }
+        ]
+        displays = [(1, 0, 0, 1920, 1080), (2, 1920, 0, 3840, 1080)]
+        with (
+            patch("conso_beep.spatial_mac.macos.window_list", return_value=windows),
+            patch("conso_beep.spatial_mac.macos.window_spaces", return_value=None),
+            patch("conso_beep.spatial_mac.macos.displays", return_value=displays),
+            patch("conso_beep.spatial_mac.macos.managed_spaces", return_value=[]),
+            patch("conso_beep.spatial_mac.macos.tab_groups", return_value=[]),
+        ):
+            pan, muffle, ticks, label = spatial_mac.detect("/tmp", lineage=[100])
+
+        self.assertEqual(pan, spatial.MONITOR_PAN_WIDTH)
+        self.assertEqual(muffle, 0.0)
+        self.assertEqual(ticks, 0)
+        self.assertNotIn("background tab", label)
+
+    def test_xlib_calls_xinitthreads(self):
+        fake_lib = MagicMock()
+        x11.xlib.cache_clear()
+        try:
+            with patch.object(ctypes, "CDLL", return_value=fake_lib):
+                x11.xlib()
+            fake_lib.XInitThreads.assert_called_once_with()
+        finally:
+            x11.xlib.cache_clear()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_win_read_session_current_prefers_active_session(self):
+        import uuid
+
+        sid_guid = uuid.UUID("11111111-1111-1111-1111-111111111111")
+        first_guid = uuid.UUID("22222222-2222-2222-2222-222222222222")
+        fake_key = MagicMock()
+        fake_key.__enter__.return_value = fake_key
+        with (
+            patch("conso_beep.spatial_win.winreg.OpenKey", return_value=fake_key),
+            patch.object(spatial_win, "_current_session_id", return_value=7),
+            patch.object(spatial_win, "_read_session_guid", return_value=sid_guid) as read_sid,
+            patch.object(spatial_win, "_first_session_guid", return_value=first_guid) as read_first,
+        ):
+            result = spatial_win._read_session_current()
+
+        self.assertEqual(result, sid_guid)
+        read_sid.assert_called_once_with(fake_key, "7")
+        read_first.assert_not_called()

@@ -78,13 +78,16 @@ def parent_pid(pid):
 @functools.cache
 def skylight():
     try:
-        lib, prefix = ctypes.CDLL(PRIVATE_FRAMEWORK.format("SkyLight")), "SLS"
-    except OSError:
-        lib, prefix = cg(), "CGS"
-    connection = bind(lib, prefix + "MainConnectionID", ctypes.c_int32)()
-    managed = bind(lib, prefix + "CopyManagedDisplaySpaces", _vp, ctypes.c_int32)
-    for_windows = bind(lib, prefix + "CopySpacesForWindows", _vp, ctypes.c_int32, ctypes.c_int32, _vp)
-    return connection, managed, for_windows
+        try:
+            lib, prefix = ctypes.CDLL(PRIVATE_FRAMEWORK.format("SkyLight")), "SLS"
+        except OSError:
+            lib, prefix = cg(), "CGS"
+        connection = bind(lib, prefix + "MainConnectionID", ctypes.c_int32)()
+        managed = bind(lib, prefix + "CopyManagedDisplaySpaces", _vp, ctypes.c_int32)
+        for_windows = bind(lib, prefix + "CopySpacesForWindows", _vp, ctypes.c_int32, ctypes.c_int32, _vp)
+        return connection, managed, for_windows
+    except (OSError, AttributeError):
+        return None
 
 
 def to_cf(value):
@@ -125,17 +128,29 @@ def displays():
 
 
 def managed_spaces():
-    connection, managed, _ = skylight()
-    return from_cf(managed(connection)) or []
+    sky = skylight()
+    if sky is None:
+        return []
+    connection, managed, _ = sky
+    try:
+        return from_cf(managed(connection)) or []
+    except (OSError, AttributeError, ValueError):
+        return []
 
 
 def window_spaces(wid):
-    connection, _, for_windows = skylight()
-    ids = to_cf([wid])
+    sky = skylight()
+    if sky is None:
+        return None
+    connection, _, for_windows = sky
     try:
-        return from_cf(for_windows(connection, ALL_SPACES, ids)) or []
-    finally:
-        cf().CFRelease(ids)
+        ids = to_cf([wid])
+        try:
+            return from_cf(for_windows(connection, ALL_SPACES, ids)) or []
+        finally:
+            cf().CFRelease(ids)
+    except (OSError, AttributeError, ValueError):
+        return None
 
 
 def idle_seconds():

@@ -77,7 +77,10 @@ def tap(count, interval_s=TAP_INTERVAL_S):
         for i in range(count):
             if i:
                 time.sleep(interval_s)
-            hit()
+            try:
+                hit()
+            except OSError:
+                return
 
     threading.Thread(target=run, daemon=True).start()
 

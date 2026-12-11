@@ -3,6 +3,7 @@ import pathlib
 import re
 import sys
 import threading
+from collections.abc import Callable
 
 from .constants import MAX_TICKS
 
@@ -107,24 +108,65 @@ def resolve_spatial_values(
     return (monitor_pan, 0.0, 0, mon_label)
 
 
+_SpatialResult = tuple[float, float, int, str]
+
+
+class _SpatialWorker:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._busy = False
+        self._job: tuple[Callable[[], _SpatialResult], threading.Event, list[_SpatialResult]] | None = None
+        self._wake = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _run(self) -> None:
+        while True:
+            self._wake.wait()
+            with self._lock:
+                self._wake.clear()
+                job = self._job
+                self._job = None
+            if job is None:
+                continue
+            fn, done, out = job
+            try:
+                out[0] = fn()
+            finally:
+                with self._lock:
+                    self._busy = False
+                done.set()
+
+    def run(self, fn: Callable[[], _SpatialResult], timeout: float) -> _SpatialResult:
+        done = threading.Event()
+        out: list[_SpatialResult] = [(0.0, 0.0, 0, "timeout")]
+        with self._lock:
+            if self._busy:
+                return out[0]
+            self._busy = True
+            self._job = (fn, done, out)
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._run, daemon=True)
+                self._thread.start()
+            self._wake.set()
+        done.wait(timeout)
+        return out[0]
+
+
+_worker = _SpatialWorker()
+
+
 def detect_spatial(
     cwd: str | pathlib.Path | None = None,
     parents: dict[int, int] | None = None,
     lineage: list[int] | None = None,
     term: str | None = None,
     console_hwnd: int | None = None,
-) -> tuple[float, float, int, str]:
-    result = [(0.0, 0.0, 0, "timeout")]
-    worker = threading.Thread(
-        target=lambda: result.__setitem__(
-            0,
-            _detect(cwd or os.getcwd(), parents=parents, lineage=lineage, term=term, console_hwnd=console_hwnd),
-        ),
-        daemon=True,
+) -> _SpatialResult:
+    target_cwd = cwd or os.getcwd()
+    return _worker.run(
+        lambda: _detect(target_cwd, parents=parents, lineage=lineage, term=term, console_hwnd=console_hwnd),
+        DETECT_TIMEOUT_S,
     )
-    worker.start()
-    worker.join(DETECT_TIMEOUT_S)
-    return result[0]
 
 
 def _detect(

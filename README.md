@@ -12,6 +12,7 @@ X11 needs `libXss.so.1` and `libXinerama.so.1`.
 
 - [examples/usage.sh](examples/usage.sh): CLI calls.
 - [examples/claude-settings.json](examples/claude-settings.json): Claude Code hooks.
+- [examples/opencode-tui.js](examples/opencode-tui.js): OpenCode V2 TUI plugin.
 - Swap in the path from `which conso-beep`, since hooks may miss your venv.
 
 A daemon on port `47392` plays beeps and serves a dashboard.

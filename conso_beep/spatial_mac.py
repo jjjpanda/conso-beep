@@ -7,6 +7,8 @@ TAB_SPREAD = 0.4
 
 def _anchor_window(window, windows):
     spaces = macos.window_spaces(window["kCGWindowNumber"])
+    if spaces is None:
+        return window, [], False
     background = not window.get("kCGWindowIsOnscreen") and not spaces
     if not background:
         return window, spaces, False
