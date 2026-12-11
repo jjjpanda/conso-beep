@@ -10,6 +10,7 @@ from .constants import MAX_TICKS
 MONITOR_PAN_WIDTH = 0.6
 BACKGROUND_MUFFLE = 0.70
 DETECT_TIMEOUT_S = 1.0
+MAX_DETECT_THREADS = 2
 
 
 def compute_monitor_pan(
@@ -112,9 +113,11 @@ _SpatialResult = tuple[float, float, int, str]
 
 
 class _SpatialWorker:
-    def __init__(self) -> None:
+    def __init__(self, max_threads: int = MAX_DETECT_THREADS) -> None:
         self._lock = threading.Lock()
+        self._max_threads = max_threads
         self._busy = False
+        self._overflow = 0
         self._job: tuple[Callable[[], _SpatialResult], threading.Event, list[_SpatialResult]] | None = None
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -136,18 +139,37 @@ class _SpatialWorker:
                     self._busy = False
                 done.set()
 
+    def _run_one_off(
+        self,
+        fn: Callable[[], _SpatialResult],
+        done: threading.Event,
+        out: list[_SpatialResult],
+    ) -> None:
+        try:
+            out[0] = fn()
+        finally:
+            with self._lock:
+                self._overflow -= 1
+            done.set()
+
     def run(self, fn: Callable[[], _SpatialResult], timeout: float) -> _SpatialResult:
         done = threading.Event()
         out: list[_SpatialResult] = [(0.0, 0.0, 0, "timeout")]
         with self._lock:
-            if self._busy:
+            if not self._busy:
+                if self._overflow >= self._max_threads:
+                    return out[0]
+                if self._thread is None or not self._thread.is_alive():
+                    self._thread = threading.Thread(target=self._run, daemon=True)
+                    self._thread.start()
+                self._busy = True
+                self._job = (fn, done, out)
+                self._wake.set()
+            elif 1 + self._overflow < self._max_threads:
+                threading.Thread(target=self._run_one_off, args=(fn, done, out), daemon=True).start()
+                self._overflow += 1
+            else:
                 return out[0]
-            self._busy = True
-            self._job = (fn, done, out)
-            if self._thread is None or not self._thread.is_alive():
-                self._thread = threading.Thread(target=self._run, daemon=True)
-                self._thread.start()
-            self._wake.set()
         done.wait(timeout)
         return out[0]
 

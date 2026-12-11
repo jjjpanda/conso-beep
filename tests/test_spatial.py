@@ -138,49 +138,135 @@ class TestSpatialBackends(unittest.TestCase):
 
 
 class TestSpatialDurability(unittest.TestCase):
-    def test_detect_spatial_reuses_worker_and_rejects_when_busy(self):
+    def test_detect_spatial_falls_back_to_one_off_when_busy_and_reuses_worker(self):
         started = threading.Event()
         release = threading.Event()
         worker = spatial._SpatialWorker()
-        thread_ids: list[int] = []
+        worker_ids: list[int] = []
+        fast_ids: list[int] = []
 
         def slow_detect(*_args, **_kwargs):
-            thread_ids.append(threading.get_ident())
+            worker_ids.append(threading.get_ident())
             started.set()
             release.wait(timeout=2.0)
             return (0.3, 0.0, 0, "ok")
 
         def fast_detect(*_args, **_kwargs):
-            thread_ids.append(threading.get_ident())
+            fast_ids.append(threading.get_ident())
             return (-0.3, 0.0, 0, "fast")
 
-        with (
-            patch.object(spatial, "_worker", worker),
-            patch.object(spatial, "DETECT_TIMEOUT_S", 0.05),
-            patch.object(spatial, "_detect", side_effect=slow_detect),
-        ):
-            res1 = spatial.detect_spatial("/tmp/a")
-            self.assertEqual(res1, (0.0, 0.0, 0, "timeout"))
-            self.assertTrue(started.wait(timeout=1.0))
-            res2 = spatial.detect_spatial("/tmp/b")
-            self.assertEqual(res2, (0.0, 0.0, 0, "timeout"))
+        try:
+            with (
+                patch.object(spatial, "_worker", worker),
+                patch.object(spatial, "DETECT_TIMEOUT_S", 0.05),
+                patch.object(spatial, "_detect", side_effect=slow_detect),
+            ):
+                res1 = spatial.detect_spatial("/tmp/a")
+                self.assertEqual(res1, (0.0, 0.0, 0, "timeout"))
+                self.assertTrue(started.wait(timeout=1.0))
+
+            with (
+                patch.object(spatial, "_worker", worker),
+                patch.object(spatial, "_detect", side_effect=fast_detect),
+            ):
+                res2 = spatial.detect_spatial("/tmp/b")
+                res3 = spatial.detect_spatial("/tmp/c")
+                self.assertEqual(res2, (-0.3, 0.0, 0, "fast"))
+                self.assertEqual(res3, (-0.3, 0.0, 0, "fast"))
+                self.assertEqual(len(fast_ids), 2)
+                self.assertNotIn(worker_ids[0], fast_ids)
+        finally:
             release.set()
 
-        if worker._thread is not None:
-            for _ in range(50):
-                if not worker._busy:
-                    break
-                threading.Event().wait(0.01)
+        for _ in range(100):
+            if not worker._busy:
+                break
+            threading.Event().wait(0.01)
 
         with (
             patch.object(spatial, "_worker", worker),
             patch.object(spatial, "_detect", side_effect=fast_detect),
         ):
-            res3 = spatial.detect_spatial("/tmp/c")
-            self.assertEqual(res3, (-0.3, 0.0, 0, "fast"))
+            res4 = spatial.detect_spatial("/tmp/d")
+            self.assertEqual(res4, (-0.3, 0.0, 0, "fast"))
 
-        self.assertEqual(len(thread_ids), 2)
-        self.assertEqual(thread_ids[0], thread_ids[1])
+        self.assertEqual(len(fast_ids), 3)
+        self.assertEqual(fast_ids[2], worker_ids[0])
+
+    def test_detect_spatial_caps_total_threads_at_two(self):
+        started1 = threading.Event()
+        release1 = threading.Event()
+        started2 = threading.Event()
+        release2 = threading.Event()
+        worker = spatial._SpatialWorker()
+        ids1: list[int] = []
+        ids2: list[int] = []
+        ids3: list[int] = []
+        ids4: list[int] = []
+
+        def hang1(*_args, **_kwargs):
+            ids1.append(threading.get_ident())
+            started1.set()
+            release1.wait(timeout=2.0)
+            return (0.1, 0.0, 0, "ok1")
+
+        def hang2(*_args, **_kwargs):
+            ids2.append(threading.get_ident())
+            started2.set()
+            release2.wait(timeout=2.0)
+            return (0.2, 0.0, 0, "ok2")
+
+        def unexpected(*_args, **_kwargs):
+            ids3.append(threading.get_ident())
+            return (0.3, 0.0, 0, "ok3")
+
+        def fast_detect(*_args, **_kwargs):
+            ids4.append(threading.get_ident())
+            return (-0.3, 0.0, 0, "fast")
+
+        try:
+            with (
+                patch.object(spatial, "_worker", worker),
+                patch.object(spatial, "DETECT_TIMEOUT_S", 0.05),
+                patch.object(spatial, "_detect", side_effect=hang1),
+            ):
+                self.assertEqual(spatial.detect_spatial("/tmp/a"), (0.0, 0.0, 0, "timeout"))
+                self.assertTrue(started1.wait(timeout=1.0))
+
+            with (
+                patch.object(spatial, "_worker", worker),
+                patch.object(spatial, "DETECT_TIMEOUT_S", 0.05),
+                patch.object(spatial, "_detect", side_effect=hang2),
+            ):
+                self.assertEqual(spatial.detect_spatial("/tmp/b"), (0.0, 0.0, 0, "timeout"))
+                self.assertTrue(started2.wait(timeout=1.0))
+                self.assertNotEqual(ids2[0], ids1[0])
+
+            with (
+                patch.object(spatial, "_worker", worker),
+                patch.object(spatial, "DETECT_TIMEOUT_S", 0.05),
+                patch.object(spatial, "_detect", side_effect=unexpected),
+            ):
+                self.assertEqual(spatial.detect_spatial("/tmp/c"), (0.0, 0.0, 0, "timeout"))
+                self.assertEqual(ids3, [])
+
+            release2.set()
+            for _ in range(100):
+                if worker._overflow == 0:
+                    break
+                threading.Event().wait(0.01)
+            self.assertEqual(worker._overflow, 0)
+
+            with (
+                patch.object(spatial, "_worker", worker),
+                patch.object(spatial, "_detect", side_effect=fast_detect),
+            ):
+                self.assertEqual(spatial.detect_spatial("/tmp/d"), (-0.3, 0.0, 0, "fast"))
+                self.assertEqual(len(ids4), 1)
+                self.assertNotEqual(ids4[0], ids1[0])
+        finally:
+            release2.set()
+            release1.set()
 
     def test_mac_window_spaces_unavailable_keeps_monitor_pan(self):
         windows = [
