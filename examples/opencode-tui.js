@@ -3,44 +3,30 @@ import { Plugin } from "@opencode/plugin/tui"
 
 const CONSO_BEEP = process.env.CONSO_BEEP || "/abs/path/to/conso-beep"
 
-const MELODIES = {
-  "session.execution.succeeded": "done",
-  "session.execution.failed": "fail",
-  "permission.asked": "permission",
-  "form.created": "question",
+function isRoot(context, sessionID) {
+  return context.data.session.root(sessionID) === sessionID
 }
 
-function sessionIdOf(value) {
-  if (!value || typeof value !== "object") return null
+function owns(context, sessionID) {
+  const rootID = context.data.session.root(sessionID)
+  const route = context.ui.router.current()
+  if (route.type === "session" && context.data.session.root(route.sessionID) === rootID) {
+    return true
+  }
+  return context.ui.tabs.list().some((tab) => tab.sessionID === rootID)
+}
+
+function cwdOf(context, event) {
   return (
-    value.sessionID ??
-    value.session_id ??
-    value.properties?.sessionID ??
-    value.properties?.session_id ??
-    value.params?.sessionID ??
-    value.route?.sessionID ??
-    null
+    event.location?.directory ||
+    context.location?.directory ||
+    context.data.location.default()?.directory ||
+    process.cwd()
   )
 }
 
-function ownedSessions(context) {
-  const ids = new Set()
-  const current = sessionIdOf(context.ui.router.current())
-  if (current) ids.add(current)
-  for (const tab of context.ui.tabs.list() ?? []) {
-    const id = sessionIdOf(tab)
-    if (id) ids.add(id)
-  }
-  return ids
-}
-
-function inScope(context, payload) {
-  const id = sessionIdOf(payload)
-  return !id || ownedSessions(context).has(id)
-}
-
-function runBeep(args) {
-  const child = spawn(CONSO_BEEP, args, { stdio: "ignore" })
+function runBeep(args, cwd) {
+  const child = spawn(CONSO_BEEP, args, { cwd, stdio: "ignore", windowsHide: true })
   child.on("error", () => {})
   child.unref()
 }
@@ -48,25 +34,39 @@ function runBeep(args) {
 export default Plugin.define({
   id: "conso-beep",
   setup(context) {
+    const beep = (melody, event) =>
+      runBeep(["--mic", "--wait-idle", "--melody", melody], cwdOf(context, event))
     const unsubs = [
-      ...Object.entries(MELODIES).map(([event, melody]) =>
-        context.data.on(event, (payload) => {
-          if (inScope(context, payload)) {
-            runBeep(["--mic", "--wait-idle", "--melody", melody])
-          }
-        }),
-      ),
-      context.data.on("session.inbox.enqueued", (payload) => {
-        if (inScope(context, payload)) {
-          runBeep(["--clear"])
+      context.data.on("session.execution.succeeded", (event) => {
+        const { sessionID } = event.data
+        if (isRoot(context, sessionID) && owns(context, sessionID)) {
+          beep("done", event)
+        }
+      }),
+      context.data.on("session.execution.failed", (event) => {
+        const { sessionID } = event.data
+        if (isRoot(context, sessionID) && owns(context, sessionID)) {
+          beep("fail", event)
+        }
+      }),
+      context.data.on("permission.asked", (event) => {
+        if (owns(context, event.data.sessionID)) {
+          beep("permission", event)
+        }
+      }),
+      context.data.on("form.created", (event) => {
+        if (owns(context, event.data.form.sessionID)) {
+          beep("question", event)
+        }
+      }),
+      context.data.on("session.inbox.enqueued", (event) => {
+        if (event.data.item.type === "user" && owns(context, event.data.sessionID)) {
+          runBeep(["--clear"], cwdOf(context, event))
         }
       }),
     ]
     return () => {
-      for (const stop of unsubs) {
-        if (typeof stop === "function") stop()
-        else stop?.unsubscribe?.()
-      }
+      for (const stop of unsubs) stop()
     }
   },
 })
