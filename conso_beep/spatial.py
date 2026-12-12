@@ -184,7 +184,10 @@ def detect_spatial(
     term: str | None = None,
     console_hwnd: int | None = None,
 ) -> _SpatialResult:
-    target_cwd = cwd or os.getcwd()
+    try:
+        target_cwd = cwd or os.getcwd()
+    except OSError:
+        return (0.0, 0.0, 0, "fallback")
     return _worker.run(
         lambda: _detect(target_cwd, parents=parents, lineage=lineage, term=term, console_hwnd=console_hwnd),
         DETECT_TIMEOUT_S,

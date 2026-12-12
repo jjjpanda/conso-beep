@@ -25,8 +25,8 @@ function cwdOf(context, event) {
   )
 }
 
-function runBeep(args, cwd) {
-  const child = spawn(CONSO_BEEP, args, { cwd, stdio: "ignore", windowsHide: true })
+function runBeep(session, args, cwd) {
+  const child = spawn(CONSO_BEEP, ["--session", session, ...args], { cwd, stdio: "ignore", windowsHide: true })
   child.on("error", () => {})
   child.unref()
 }
@@ -34,8 +34,10 @@ function runBeep(args, cwd) {
 export default Plugin.define({
   id: "conso-beep",
   setup(context) {
-    const beep = (melody, event) =>
-      runBeep(["--mic", "--wait-idle", "--melody", melody], cwdOf(context, event))
+    const run = (event, sessionID, args) =>
+      runBeep(context.data.session.root(sessionID), args, cwdOf(context, event))
+    const beep = (melody, event, sessionID = event.data.sessionID) =>
+      run(event, sessionID, ["--mic", "--wait-idle", "--melody", melody])
     const unsubs = [
       context.data.on("session.execution.succeeded", (event) => {
         const { sessionID } = event.data
@@ -56,12 +58,12 @@ export default Plugin.define({
       }),
       context.data.on("form.created", (event) => {
         if (owns(context, event.data.form.sessionID)) {
-          beep("question", event)
+          beep("question", event, event.data.form.sessionID)
         }
       }),
       context.data.on("session.inbox.enqueued", (event) => {
         if (event.data.item.type === "user" && owns(context, event.data.sessionID)) {
-          runBeep(["--clear"], cwdOf(context, event))
+          run(event, event.data.sessionID, ["--clear"])
         }
       }),
     ]
