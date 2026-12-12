@@ -12,6 +12,7 @@ X11 needs `libXss.so.1` and `libXinerama.so.1`.
 
 - [examples/usage.sh](examples/usage.sh): CLI calls.
 - [examples/claude-settings.json](examples/claude-settings.json): Claude Code hooks.
+- [examples/opencode-tui.js](examples/opencode-tui.js): OpenCode V2 TUI plugin.
 - Swap in the path from `which conso-beep`, since hooks may miss your venv.
 
 A daemon on port `47392` plays beeps and serves a dashboard.
@@ -22,6 +23,7 @@ A daemon on port `47392` plays beeps and serves a dashboard.
 - Chimes pan toward your terminal's screen. Other desktops sound muffled.
 - `--wait-idle` waits for a typing pause, 5s at most.
 - `--clear` drops queued beeps. Run it when a prompt is sent.
+- Use the same `--session ID` for playback and clearing to give each tab its own queue and cooldown within a terminal.
 - `--cooldown` sets the gap between beeps. The default is 5s.
 
 ## Privacy

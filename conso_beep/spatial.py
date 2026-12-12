@@ -3,12 +3,14 @@ import pathlib
 import re
 import sys
 import threading
+from collections.abc import Callable
 
 from .constants import MAX_TICKS
 
 MONITOR_PAN_WIDTH = 0.6
 BACKGROUND_MUFFLE = 0.70
 DETECT_TIMEOUT_S = 1.0
+MAX_DETECT_THREADS = 2
 
 
 def compute_monitor_pan(
@@ -107,24 +109,89 @@ def resolve_spatial_values(
     return (monitor_pan, 0.0, 0, mon_label)
 
 
+_SpatialResult = tuple[float, float, int, str]
+
+
+class _SpatialWorker:
+    def __init__(self, max_threads: int = MAX_DETECT_THREADS) -> None:
+        self._lock = threading.Lock()
+        self._max_threads = max_threads
+        self._busy = False
+        self._overflow = 0
+        self._job: tuple[Callable[[], _SpatialResult], threading.Event, list[_SpatialResult]] | None = None
+        self._wake = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _run(self) -> None:
+        while True:
+            self._wake.wait()
+            with self._lock:
+                self._wake.clear()
+                job = self._job
+                self._job = None
+            if job is None:
+                continue
+            fn, done, out = job
+            try:
+                out[0] = fn()
+            finally:
+                with self._lock:
+                    self._busy = False
+                done.set()
+
+    def _run_one_off(
+        self,
+        fn: Callable[[], _SpatialResult],
+        done: threading.Event,
+        out: list[_SpatialResult],
+    ) -> None:
+        try:
+            out[0] = fn()
+        finally:
+            with self._lock:
+                self._overflow -= 1
+            done.set()
+
+    def run(self, fn: Callable[[], _SpatialResult], timeout: float) -> _SpatialResult:
+        done = threading.Event()
+        out: list[_SpatialResult] = [(0.0, 0.0, 0, "timeout")]
+        with self._lock:
+            if not self._busy:
+                if self._overflow >= self._max_threads:
+                    return out[0]
+                if self._thread is None or not self._thread.is_alive():
+                    self._thread = threading.Thread(target=self._run, daemon=True)
+                    self._thread.start()
+                self._busy = True
+                self._job = (fn, done, out)
+                self._wake.set()
+            elif 1 + self._overflow < self._max_threads:
+                threading.Thread(target=self._run_one_off, args=(fn, done, out), daemon=True).start()
+                self._overflow += 1
+            else:
+                return out[0]
+        done.wait(timeout)
+        return out[0]
+
+
+_worker = _SpatialWorker()
+
+
 def detect_spatial(
     cwd: str | pathlib.Path | None = None,
     parents: dict[int, int] | None = None,
     lineage: list[int] | None = None,
     term: str | None = None,
     console_hwnd: int | None = None,
-) -> tuple[float, float, int, str]:
-    result = [(0.0, 0.0, 0, "timeout")]
-    worker = threading.Thread(
-        target=lambda: result.__setitem__(
-            0,
-            _detect(cwd or os.getcwd(), parents=parents, lineage=lineage, term=term, console_hwnd=console_hwnd),
-        ),
-        daemon=True,
+) -> _SpatialResult:
+    try:
+        target_cwd = cwd or os.getcwd()
+    except OSError:
+        return (0.0, 0.0, 0, "fallback")
+    return _worker.run(
+        lambda: _detect(target_cwd, parents=parents, lineage=lineage, term=term, console_hwnd=console_hwnd),
+        DETECT_TIMEOUT_S,
     )
-    worker.start()
-    worker.join(DETECT_TIMEOUT_S)
-    return result[0]
 
 
 def _detect(

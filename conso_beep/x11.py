@@ -64,6 +64,7 @@ _ignore_errors = ctypes.CFUNCTYPE(_int, _vp, _vp)(lambda _display, _event: 0)
 def xlib():
     lib = ctypes.CDLL("libX11.so.6")
     p = ctypes.POINTER
+    bind(lib, "XInitThreads", _int)()
     bind(lib, "XSetErrorHandler", _vp, _vp)(ctypes.cast(_ignore_errors, _vp))
     bind(lib, "XOpenDisplay", _vp, ctypes.c_char_p)
     bind(lib, "XCloseDisplay", _int, _vp)
@@ -195,8 +196,8 @@ def _screensaver():
 
 
 def idle_seconds():
-    lib, display, info = _screensaver()
     with _idle_lock:
+        lib, display, info = _screensaver()
         if not lib.XScreenSaverQueryInfo(display.dpy, display.root, info):
             return None
         return info.contents.idle / 1000.0

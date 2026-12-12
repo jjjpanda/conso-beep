@@ -38,6 +38,7 @@ class MicRing:
         self.lock = threading.Lock()
         self._cond = threading.Condition(self.lock)
         self._state_lock = threading.Lock()
+        self._waiters = 0
         self._status_cache = None
         self._status_ts = 0.0
         self._mode = "idle"
@@ -66,7 +67,9 @@ class MicRing:
         if frames >= len(self.ring):
             src = src[-len(self.ring) :]
             frames = len(self.ring)
-        with self._cond:
+        if not self._cond.acquire(blocking=False):
+            return
+        try:
             pos = self.pos
             first = min(frames, len(self.ring) - pos)
             self.ring[pos : pos + first] = src[:first]
@@ -74,7 +77,10 @@ class MicRing:
                 self.ring[: frames - first] = src[first:]
             self.pos = (pos + frames) % len(self.ring)
             self.filled = min(len(self.ring), self.filled + frames)
-            self._cond.notify_all()
+            if self._waiters:
+                self._cond.notify_all()
+        finally:
+            self._cond.release()
 
     def ensure_stream(self):
         with self._state_lock:
@@ -134,7 +140,11 @@ class MicRing:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return None
-                self._cond.wait(timeout=remaining)
+                self._waiters += 1
+                try:
+                    self._cond.wait(timeout=remaining)
+                finally:
+                    self._waiters -= 1
 
     def recent_gain(self, seconds):
         buffer = self._slice_tail(seconds)

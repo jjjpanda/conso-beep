@@ -89,6 +89,7 @@ if sys.platform == "win32":
     bind(_kernel32, "Process32NextW", wt.BOOL, wt.HANDLE, ctypes.POINTER(_PROCESSENTRY32W))
     bind(_kernel32, "CloseHandle", wt.BOOL, wt.HANDLE)
     bind(_kernel32, "GetConsoleWindow", wt.HWND)
+    bind(_kernel32, "ProcessIdToSessionId", wt.BOOL, wt.DWORD, ctypes.POINTER(wt.DWORD))
 
     bind(_user32, "EnumWindows", wt.BOOL, _WNDENUMPROC, wt.LPARAM)
     bind(_user32, "IsWindowVisible", wt.BOOL, wt.HWND)
@@ -263,9 +264,20 @@ if sys.platform == "win32":
             if cur is not None:
                 return cur
 
+    def _current_session_id() -> int | None:
+        sid = wt.DWORD()
+        if not _kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid)):
+            return None
+        return int(sid.value)
+
     def _read_session_current() -> uuid.UUID | None:
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _SESSION_INFO_PATH) as si_key:
+                sid = _current_session_id()
+                if sid is not None:
+                    cur = _read_session_guid(si_key, str(sid))
+                    if cur is not None:
+                        return cur
                 return _first_session_guid(si_key)
         except OSError:
             return None

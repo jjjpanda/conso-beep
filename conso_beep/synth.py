@@ -84,9 +84,17 @@ def supports_stereo_output():
     return True
 
 
-def reset_device():
-    sd._terminate()
-    sd._initialize()
+def reset_device() -> bool:
+    terminate = getattr(sd, "_terminate", None)
+    initialize = getattr(sd, "_initialize", None)
+    if not callable(terminate) or not callable(initialize):
+        return False
+    try:
+        terminate()
+        initialize()
+        return True
+    except Exception:
+        return False
 
 
 def bell(freq, num_samples, partials, attack_s):

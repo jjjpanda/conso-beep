@@ -1,9 +1,11 @@
 import math
 import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from conso_beep import room, synth
+from conso_beep import mic, room, synth
 
 
 class TestSynth(unittest.TestCase):
@@ -71,6 +73,27 @@ class TestSynth(unittest.TestCase):
         self.assertTrue(np.isfinite(out).all())
         self.assertGreater(float(np.abs(out).max()), 0.0)
         self.assertFalse(np.allclose(out[:, 0], out[:, 1]))
+
+    def test_reset_device_handles_missing_private_hooks(self):
+        with patch.object(synth, "sd", SimpleNamespace()):
+            self.assertFalse(synth.reset_device())
+
+        term = MagicMock()
+        init = MagicMock()
+        with patch.object(synth, "sd", SimpleNamespace(_terminate=term, _initialize=init)):
+            self.assertTrue(synth.reset_device())
+        term.assert_called_once_with()
+        init.assert_called_once_with()
+
+
+class TestMicRing(unittest.TestCase):
+    def test_on_audio_skips_when_lock_held(self):
+        ring = mic.MicRing()
+        samples = np.ones((128, 1), dtype=np.float32)
+        with ring._cond:
+            ring._on_audio(samples, 128, None, None)
+        self.assertEqual(ring.filled, 0)
+        self.assertEqual(ring.pos, 0)
 
 
 class TestRoom(unittest.TestCase):

@@ -40,6 +40,7 @@ _PAYLOAD_FIELDS = (
     "ticks",
     "cooldown",
     "lineage",
+    "session",
     "cwd",
     "term",
     "console_hwnd",
@@ -213,6 +214,12 @@ def _parse_tone(body: dict[str, Any]) -> str | None:
     return tone
 
 
+def parse_session(value: object) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > 256:
+        raise ValueError("session must be a nonblank string of at most 256 characters")
+    return value
+
+
 def parse_lineage(raw_lineage: object) -> list[int] | None:
     if raw_lineage is None:
         return None
@@ -243,6 +250,7 @@ class PlayRequest:
     wait_idle: bool = False
     cooldown: float | None = None
     lineage: list[int] | None = None
+    session: str | None = None
     cwd: str | None = None
     term: str | None = None
     console_hwnd: int | None = None
@@ -343,6 +351,7 @@ class PlayRequest:
             wait_idle=wait_idle,
             cooldown=cooldown,
             lineage=lineage,
+            session=parse_session(body["session"]) if "session" in body else None,
             cwd=cwd,
             term=term,
             console_hwnd=console_hwnd,

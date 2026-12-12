@@ -10,7 +10,7 @@ from collections.abc import Callable
 from typing import Any
 from unittest.mock import patch
 
-from conso_beep import daemon, request
+from conso_beep import __version__, beep, daemon, request, synth
 from conso_beep.request import MELODIES, PlayRequest
 
 
@@ -108,6 +108,51 @@ class TestRequestParsing(unittest.TestCase):
 
 
 class TestDaemonLogic(unittest.TestCase):
+    def test_idle_expiry_and_play_admission_are_exclusive(self):
+        for headers in ({}, {"version": __version__}):
+            body = {"notes": [[0, 0.9, 99]], **headers}
+            with self.subTest(headers=headers):
+                stopped = daemon._Daemon(None)
+                stopped.activity["ts"] -= daemon.DAEMON_IDLE_S + 1
+                self.assertEqual(stopped.idle_wait_or_stop(), 0)
+                self.assertTrue(stopped.stop_event.is_set())
+                self.assertEqual(stopped.play(body)[0], 409)
+                self.assertTrue(stopped.play_queue.empty())
+                self.assertTrue(stopped.dashboard_queue.empty())
+
+                busy = daemon._Daemon(None)
+                self.assertEqual(busy.play(body)[0], 200)
+                busy.activity["ts"] -= daemon.DAEMON_IDLE_S + 1
+                self.assertIsNone(busy.idle_wait_or_stop())
+                self.assertFalse(busy.stop_event.is_set())
+
+    def test_sessions_isolate_queue_clear_and_cooldown(self):
+        d = daemon._Daemon(None)
+        a, b, unscoped, newer = [
+            PlayRequest(notes=[(0, 0.9, 99)], lineage=[100, 50], session=s) for s in ("a", "b", None, "a")
+        ]
+        with patch.object(daemon.hostwin, "anchors", side_effect=lambda lines: [100] * len(lines)):
+            for req in (a, b, unscoped, newer):
+                d.enqueue(req)
+            self.assertTrue(a.superseded)
+            self.assertFalse(b.superseded)
+            self.assertFalse(unscoped.superseded)
+            self.assertEqual(d.clear({"lineage": [100], "session": "a"})[0], 200)
+            self.assertTrue(newer.superseded)
+            self.assertFalse(b.superseded)
+            self.assertFalse(unscoped.superseded)
+            d._record_played_locked(a)
+            self.assertGreater(d.cooldown_left(newer), 0)
+            self.assertEqual(d.cooldown_left(b), 0)
+            self.assertEqual(d.cooldown_left(unscoped), 0)
+
+    def test_reject_invalid_session(self):
+        d = daemon._Daemon(None)
+        for session in (None, True, "", " ", "x" * 257):
+            with self.subTest(session=session):
+                self.assertEqual(d.clear({"session": session})[0], 400)
+                self.assertEqual(d.play({"session": session, "melody": "done"})[0], 400)
+
     def test_supersede_and_enqueue(self):
         d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
         r1 = PlayRequest(notes=[(0, 0.9, 99)], lineage=[100, 50])
@@ -271,10 +316,76 @@ class TestDaemonLogic(unittest.TestCase):
         self.assertTrue(mic_closed.is_set())
         self.assertEqual(events, ["play_finished", "mic_closed"])
 
+    def test_serve_exits_on_idle_expiry(self):
+        ready_event = threading.Event()
+        with (
+            patch.object(daemon, "DAEMON_IDLE_S", 0.05),
+            patch("conso_beep.daemon.haptics.warm"),
+            patch("conso_beep.daemon.close_idle"),
+            patch("conso_beep.daemon.mic.MicRing.close"),
+        ):
+            serve_thread = threading.Thread(
+                target=daemon.serve,
+                args=(None, lambda _r: (0.0, 0.0, 0)),
+                kwargs={"port": 0, "ready_event": ready_event},
+                daemon=True,
+            )
+            serve_thread.start()
+            self.assertTrue(ready_event.wait(timeout=2.0))
+            serve_thread.join(timeout=3.0)
+
+        self.assertFalse(serve_thread.is_alive())
+
+    def test_play_request_stops_daemon_when_reset_device_fails(self):
+        d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
+        req = PlayRequest(notes=[(0, 0.9, 99)], root=440.0)
+        with (
+            patch("conso_beep.daemon.haptics.with_taps", side_effect=lambda gate, _ticks: gate),
+            patch("conso_beep.daemon.synth.play_notes", side_effect=synth.PortAudioError("boom")),
+            patch("conso_beep.daemon.synth.reset_device", return_value=False),
+            patch.object(d.mic, "close"),
+        ):
+            d.play_request(req)
+
+        self.assertTrue(d.stop_event.is_set())
+        self.assertTrue(d.wake_event.is_set())
+
 
 class TestEntryPoint(unittest.TestCase):
+    def test_session_round_trip_and_shutdown_retry(self):
+        with (
+            patch.object(beep, "http_post_json", return_value=(409, {})) as post,
+            patch.object(beep, "spawn_detached") as spawn,
+            patch.object(beep, "lineage", return_value=[100]),
+        ):
+            beep.main(["--session", "tab", "--melody", "done"])
+            self.assertEqual(post.call_args.args[1]["session"], "tab")
+            initial = spawn.call_args.kwargs["init_payload"]
+            self.assertEqual(PlayRequest.from_payload(initial).session, "tab")
+            beep.main(["--session", "tab", "--clear"])
+            self.assertEqual(post.call_args.args, ("/api/clear", {"lineage": [100], "session": "tab"}))
+
+    def test_verbose_dispatch_survives_deleted_cwd(self):
+        with (
+            patch.object(beep.os, "getcwd", side_effect=FileNotFoundError),
+            patch.object(beep, "send_to_daemon", return_value=True) as send,
+        ):
+            self.assertEqual(beep.main(["--verbose", "--melody", "done"]), 0)
+            self.assertIsNone(send.call_args.args[0].cwd)
+
     def test_runs_as_script_path_without_site(self):
         main_py = daemon.pathlib.Path(daemon.__file__).with_name("__main__.py")
         out = subprocess.run([sys.executable, "-S", str(main_py), "--help"], capture_output=True, text=True, timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("--clear", out.stdout)
+
+    def test_verbose_does_not_freeze_placement_for_daemon(self):
+        with (
+            patch.object(beep, "resolve_spatial", return_value=(-0.5, 0.0, 0)) as resolve_mock,
+            patch.object(beep, "dispatch_play") as dispatch_mock,
+        ):
+            rc = beep.main(["--verbose", "--melody", "done"])
+
+        self.assertEqual(rc, 0)
+        resolve_mock.assert_called_once()
+        self.assertIsNone(dispatch_mock.call_args.kwargs["placement"])

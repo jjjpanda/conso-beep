@@ -28,6 +28,7 @@ from .request import (
     parse_port,
     parse_positive_float,
     parse_root,
+    parse_session,
 )
 
 DAEMON_TIMEOUT_S = 0.25
@@ -131,6 +132,7 @@ def build_arg_parser():
     )
     parser.add_argument("--verbose", action="store_true", help="detect and log spatial settings to stderr")
     parser.add_argument("--wait-idle", action="store_true", help="wait for a pause in typing before playing")
+    parser.add_argument("--session", type=parse_session, help="scope queue, clear and cooldown within this terminal")
     parser.add_argument(
         "--cooldown",
         type=parse_clamped_float(0.0, 60.0, "--cooldown"),
@@ -264,6 +266,7 @@ def build_request(args, placement=None, notes=None) -> PlayRequest:
         wait_idle=args.wait_idle,
         cooldown=args.cooldown,
         lineage=lineage(),
+        session=args.session,
         cwd=cwd,
         term=term,
         console_hwnd=console_hwnd,
@@ -320,6 +323,27 @@ def dispatch_play(args, notes, placement=None, port=DAEMON_PORT):
         )
 
 
+def _clear_daemon(args, parser, port):
+    if args.listen or args.sync or args.melody or args.notes:
+        parser.error("--clear cannot be combined with --listen, --sync, --melody or notes")
+    try:
+        payload: dict = {"lineage": lineage()}
+        if args.session is not None:
+            payload["session"] = args.session
+        http_post_json("/api/clear", payload, port=port)
+    except OSError:
+        pass
+    return 0
+
+
+def _resolve_cli_placement(args):
+    if args.sync:
+        return resolve_spatial(args)
+    if args.verbose:
+        resolve_spatial(args)
+    return None
+
+
 def main(argv=None):
     parser = build_arg_parser()
     args = parser.parse_args(argv)
@@ -327,13 +351,7 @@ def main(argv=None):
         parser.error("--listen cannot be combined with --sync")
     port = resolve_port(args, parser)
     if args.clear:
-        if args.listen or args.sync or args.melody or args.notes:
-            parser.error("--clear cannot be combined with --listen, --sync, --melody or notes")
-        try:
-            http_post_json("/api/clear", {"lineage": lineage()}, port=port)
-        except OSError:
-            pass
-        return 0
+        return _clear_daemon(args, parser, port)
     if args.melody:
         if args.notes:
             parser.error("--melody cannot be combined with positional notes")
@@ -345,6 +363,5 @@ def main(argv=None):
     if not args.notes:
         parser.error("at least one note or --melody is required unless --listen is set")
 
-    placement = resolve_spatial(args) if (args.sync or args.verbose) else None
-    dispatch_play(args, args.notes, placement=placement, port=port)
+    dispatch_play(args, args.notes, placement=_resolve_cli_placement(args), port=port)
     return 0
