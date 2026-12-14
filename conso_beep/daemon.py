@@ -71,7 +71,6 @@ class _Daemon:
             if not older.started and anchor is not None and anchor in chain:
                 older.superseded = True
                 older.phase = "replaced" if request.notes else "cleared"
-                request.queued_at = min(request.queued_at, older.queued_at)
 
     def supersede(self, request, melody=None):
         with self.state_lock:

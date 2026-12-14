@@ -177,11 +177,12 @@ class TestDaemonLogic(unittest.TestCase):
             d.enqueue(r1)
             self.assertEqual(len(d.waiting), 1)
             self.assertEqual(d.activity["pending"], 1)
+            r1.queued_at -= 9
             d.enqueue(r2)
 
         self.assertTrue(r1.superseded)
         self.assertFalse(r2.superseded)
-        self.assertEqual(r2.queued_at, r1.queued_at)
+        self.assertGreater(r2.queued_at, r1.queued_at + 8)
         self.assertEqual(d.activity["pending"], 2)
 
         r2.started = True
