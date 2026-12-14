@@ -467,10 +467,13 @@
       svg.onmouseleave = () => { hover = null; $("chartTip").style.display = "none"; renderCharts(); };
     }
 
-    const store = (() => { try { return window.localStorage; } catch (_err) { return null; } })();
-    $("roomDetails").open = store?.getItem("roomChartsOpen") === "1";
+    const store = {
+      get(key) { try { return window.localStorage.getItem(key); } catch (_err) { return null; } },
+      set(key, value) { try { window.localStorage.setItem(key, value); } catch (_err) { return; } },
+    };
+    $("roomDetails").open = store.get("roomChartsOpen") === "1";
     $("roomDetails").ontoggle = () => {
-      store?.setItem("roomChartsOpen", $("roomDetails").open ? "1" : "0");
+      store.set("roomChartsOpen", $("roomDetails").open ? "1" : "0");
       renderCharts();
     };
 

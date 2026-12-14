@@ -213,13 +213,15 @@ def http_post_json(path, payload, port=DAEMON_PORT, timeout=DAEMON_TIMEOUT_S):
     return (status, parsed)
 
 
-def send_to_daemon(request: PlayRequest, port=DAEMON_PORT):
+def send_to_daemon(request: PlayRequest, port=DAEMON_PORT, strict=False):
     try:
         status, _ = http_post_json(
             "/api/play", {**request.to_payload(), "version": __version__}, port=port, timeout=DAEMON_TIMEOUT_S
         )
     except OSError:
         return False
+    if strict:
+        return status is not None and 200 <= status < 300
     return status is None or not 400 <= status < 500
 
 

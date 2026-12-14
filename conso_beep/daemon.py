@@ -150,7 +150,10 @@ class _Daemon:
             return False
         if not request.wait_idle:
             return True
-        request.phase = "typing"
+        with self.state_lock:
+            if request.superseded:
+                return False
+            request.phase = "typing"
         return wait_for_idle(lambda: self.cancelled() or request.superseded)
 
     def play_request(self, request):
@@ -525,7 +528,7 @@ def _play_fallback(initial_request, resolve_spatial_fn, port):
         return
     from .beep import send_to_daemon
 
-    if send_to_daemon(initial_request, port=port):
+    if send_to_daemon(initial_request, port=port, strict=True):
         return
     root_hz, gain, timbre = room.resolve_mic(initial_request)
     placement = resolve_spatial_fn(initial_request)

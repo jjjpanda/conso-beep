@@ -252,7 +252,7 @@ class TestDaemonLogic(unittest.TestCase):
             patch("conso_beep.daemon.synth.play_notes") as play_mock,
         ):
             daemon._play_fallback(req, lambda _req: (0.0, 0.0, 0), 47999)
-        send_mock.assert_called_once_with(req, port=47999)
+        send_mock.assert_called_once_with(req, port=47999, strict=True)
         play_mock.assert_not_called()
 
     def test_live_gain_and_gain_override(self):
