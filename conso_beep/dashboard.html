@@ -467,9 +467,10 @@
       svg.onmouseleave = () => { hover = null; $("chartTip").style.display = "none"; renderCharts(); };
     }
 
-    $("roomDetails").open = localStorage.getItem("roomChartsOpen") === "1";
+    const store = (() => { try { return window.localStorage; } catch (_err) { return null; } })();
+    $("roomDetails").open = store?.getItem("roomChartsOpen") === "1";
     $("roomDetails").ontoggle = () => {
-      localStorage.setItem("roomChartsOpen", $("roomDetails").open ? "1" : "0");
+      store?.setItem("roomChartsOpen", $("roomDetails").open ? "1" : "0");
       renderCharts();
     };
 

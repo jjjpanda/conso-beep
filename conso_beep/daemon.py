@@ -93,7 +93,7 @@ class _Daemon:
             if self.cancelled() or request.superseded:
                 return False
             time.sleep(min(left, COOLDOWN_POLL_S))
-        return True
+        return not (self.cancelled() or request.superseded)
 
     def enqueue(self, request):
         request.superseded = False
@@ -520,8 +520,12 @@ def _load_init_request(initial_request, melodies):
         return None
 
 
-def _play_fallback(initial_request, resolve_spatial_fn):
+def _play_fallback(initial_request, resolve_spatial_fn, port):
     if initial_request is None or not initial_request.notes:
+        return
+    from .beep import send_to_daemon
+
+    if send_to_daemon(initial_request, port=port):
         return
     root_hz, gain, timbre = room.resolve_mic(initial_request)
     placement = resolve_spatial_fn(initial_request)
@@ -559,7 +563,7 @@ def serve(
     initial_request = _load_init_request(initial_request, melodies)
     server = _bind_server(port)
     if server is None:
-        _play_fallback(initial_request, resolve_spatial_fn)
+        _play_fallback(initial_request, resolve_spatial_fn, port)
         return 0
 
     state = _Daemon(resolve_spatial_fn, melodies)

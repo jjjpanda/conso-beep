@@ -238,6 +238,23 @@ class TestDaemonLogic(unittest.TestCase):
         play_mock.assert_not_called()
         self.assertEqual(delayed.phase, "cleared")
 
+    def test_cooldown_reports_clear_from_final_sleep(self):
+        d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
+        req = PlayRequest(notes=[(0, 0.9, 99)], cooldown=0.0)
+        req.queued_at = time.monotonic()
+        req.superseded = True
+        self.assertFalse(d.wait_cooldown(req))
+
+    def test_startup_loser_forwards_to_running_daemon(self):
+        req = PlayRequest(notes=[(0, 0.9, 99)])
+        with (
+            patch("conso_beep.beep.send_to_daemon", return_value=True) as send_mock,
+            patch("conso_beep.daemon.synth.play_notes") as play_mock,
+        ):
+            daemon._play_fallback(req, lambda _req: (0.0, 0.0, 0), 47999)
+        send_mock.assert_called_once_with(req, port=47999)
+        play_mock.assert_not_called()
+
     def test_live_gain_and_gain_override(self):
         d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
         d.update_controls({"gain_override": 0.42})

@@ -87,12 +87,16 @@ export default Plugin.define({
           run(event, event.data.sessionID, ["--clear"])
         }
       }),
-      ...["permission.replied", "form.replied", "form.cancelled"].map((type) =>
+      ...[
+        ["permission.replied", "permission"],
+        ["form.replied", "question"],
+        ["form.cancelled", "question"],
+      ].map(([type, melody]) =>
         context.data.on(type, (event) => {
-          const sessionID = formSessions.get(event.data.id) ?? formSession(context, event.data.sessionID)
+          const sessionID = event.data.sessionID === "global" ? formSessions.get(event.data.id) : event.data.sessionID
           formSessions.delete(event.data.id)
-          if (owns(context, sessionID)) {
-            run(event, sessionID, ["--clear"])
+          if (sessionID && owns(context, sessionID)) {
+            run(event, sessionID, ["--clear", "--melody", melody])
           }
         }),
       ),
