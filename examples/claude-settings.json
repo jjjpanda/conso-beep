@@ -21,15 +21,6 @@
         ]
       },
       {
-        "matcher": "idle_prompt",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/abs/path/to/conso-beep --mic --wait-idle --melody idle"
-          }
-        ]
-      },
-      {
         "matcher": "elicitation_dialog",
         "hooks": [
           {
