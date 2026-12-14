@@ -27,9 +27,11 @@
     }
     .wrap { max-width: 1440px; margin: 0 auto; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) 380px; align-items: start; }
     .wrap > header { grid-column: 1 / -1; }
+    .wrap > * { min-width: 0; }
     .col { display: grid; gap: 16px; min-width: 0; }
+    .col > * { min-width: 0; }
     .scroll { overflow-x: auto; }
-    @media (max-width: 1000px) { .wrap { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 1200px) { .wrap { grid-template-columns: minmax(0, 1fr); } }
     header, .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     header { justify-content: space-between; }
     h1 { margin: 0; font-size: 18px; font-weight: 600; }
@@ -67,15 +69,23 @@
     input[type="text"] { flex: 1; min-width: 200px; font-family: ui-monospace, Consolas, monospace; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px 8px; border-bottom: 1px solid var(--border); }
-    td { padding: 5px 8px; font-family: ui-monospace, Consolas, monospace; border-bottom: 1px solid #20242c; white-space: nowrap; }
+    td { padding: 5px 8px; font-family: ui-monospace, Consolas, monospace; border-bottom: 1px solid #20242c; white-space: nowrap; vertical-align: top; }
+    td.long { white-space: normal; overflow-wrap: anywhere; min-width: 12ch; }
+    @media (max-width: 900px) {
+      body { padding: 12px; }
+      thead { display: none; }
+      table, tbody, tr, td { display: block; }
+      tr { padding: 8px 0; border-bottom: 1px solid var(--border); }
+      td { display: flex; gap: 10px; padding: 2px 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+      td[data-label]::before { content: attr(data-label); flex: 0 0 56px; color: var(--muted); font-family: ui-sans-serif, system-ui, sans-serif; }
+    }
     summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-top: 12px; }
     details .row { margin-top: 10px; }
     #playStatus { font-size: 12px; color: var(--muted); min-height: 16px; margin-top: 8px; }
-    #roomCard { position: sticky; top: 20px; }
-    @media (max-width: 1000px) { #roomCard { position: relative; top: 0; } }
+    #roomCard { position: relative; }
     #roomCard summary { margin: 0; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
     #roomCard h3 { margin: 8px 0 2px; font-size: 12px; font-weight: 500; color: var(--muted); }
-    #roomCard svg { display: block; width: 100%; max-width: 348px; height: auto; }
+    #roomCard svg { display: block; width: 100%; height: auto; }
     .ax { fill: var(--muted); font-size: 11px; font-family: ui-monospace, Consolas, monospace; }
     .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
     .legend i { display: inline-block; width: 16px; height: 0; margin-right: 6px; vertical-align: middle; border-top: 2px solid; }
@@ -184,6 +194,8 @@
   <script>
     const TOKEN = "{{TOKEN}}";
     const STATUS_CLASS = { played: "ok", waiting: "warn", typing: "warn", playing: "ok", error: "bad" };
+    const LOG_HEADERS = [...document.querySelectorAll("thead th")].map((th) => th.textContent);
+    const WRAP_COLS = new Set([2, 3, 7, 8]);
     let currentControls = { muted: false, gain_override: null };
     let renderedMelodies = "";
 
@@ -293,7 +305,8 @@
         logCells(row).forEach((text, i) => {
           const td = tr.insertCell();
           td.textContent = text;
-          if (i === 3) td.className = STATUS_CLASS[row.status] || "k";
+          td.dataset.label = LOG_HEADERS[i];
+          td.className = [WRAP_COLS.has(i) && "long", i === 3 && (STATUS_CLASS[row.status] || "k")].filter(Boolean).join(" ");
         });
       }
     }
@@ -419,6 +432,7 @@
       const now = Date.now();
       for (const p of PANELS) {
         const svg = $(p.id);
+        p.w = Math.max(240, $("roomDetails").clientWidth || p.w);
         svg.setAttribute("viewBox", `0 0 ${p.w} ${p.h}`);
         svg.innerHTML = panelSvg(p, now);
       }
