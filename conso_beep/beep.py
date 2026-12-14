@@ -138,7 +138,7 @@ def build_arg_parser():
         type=parse_clamped_float(0.0, 60.0, "--cooldown"),
         default=None,
         metavar="SECONDS",
-        help="seconds a beep waits before playing, so a clear can cancel it (default 5, 0 disables)",
+        help="seconds a beep waits before playing, so a clear can cancel it (default 10, 0 disables)",
     )
     parser.add_argument(
         "--sync",

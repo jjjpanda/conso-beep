@@ -42,6 +42,7 @@ function runBeep(session, args, cwd) {
 export default Plugin.define({
   id: "conso-beep",
   setup(context) {
+    const formSessions = new Map()
     const run = (event, sessionID, args) =>
       runBeep(context.data.session.root(sessionID), args, cwdOf(context, event))
     const beep = (melody, event, sessionID = event.data.sessionID) =>
@@ -66,6 +67,7 @@ export default Plugin.define({
       }),
       context.data.on("form.created", (event) => {
         const sessionID = formSession(context, event.data.form.sessionID)
+        formSessions.set(event.data.form.id, sessionID)
         if (owns(context, sessionID)) {
           beep("question", event, sessionID)
         }
@@ -87,7 +89,8 @@ export default Plugin.define({
       }),
       ...["permission.replied", "form.replied", "form.cancelled"].map((type) =>
         context.data.on(type, (event) => {
-          const sessionID = formSession(context, event.data.sessionID)
+          const sessionID = formSessions.get(event.data.id) ?? formSession(context, event.data.sessionID)
+          formSessions.delete(event.data.id)
           if (owns(context, sessionID)) {
             run(event, sessionID, ["--clear"])
           }

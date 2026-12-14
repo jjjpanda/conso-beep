@@ -152,7 +152,7 @@ class _Daemon:
         if not request.wait_idle:
             return True
         request.phase = "typing"
-        return wait_for_idle(lambda: self.cancelled() or request.superseded, since=request.queued_at)
+        return wait_for_idle(lambda: self.cancelled() or request.superseded)
 
     def play_request(self, request):
         try:

@@ -185,9 +185,9 @@ def close():
 atexit.register(close)
 
 
-def wait_for_idle(cancelled=lambda: False, *, since=None):
+def wait_for_idle(cancelled=lambda: False):
     """Wait for a progressively shorter input pause, at most MAX_WAIT_S; False if cancelled."""
-    started = time.monotonic() if since is None else since
+    started = time.monotonic()
     while not cancelled():
         waited = time.monotonic() - started
         idle = idle_seconds()
