@@ -544,7 +544,6 @@
       const body = $("logBody");
       $("logCount").textContent = rows.length;
       $("emptyLog").hidden = rows.length > 0;
-      // Reuse rows so polling doesn't remove the focused button or reset scroll.
       while (body.rows.length > rows.length) body.deleteRow(-1);
       rows.forEach((row, i) => {
         const tr = body.rows[i] || createLogRow(body);
@@ -582,7 +581,6 @@
       });
     }
 
-    // Pick round units and four equal intervals, even for a constant signal.
     function scale(field) {
       if (field === "keyConf") return [0, 0.25];
       const values = samples.map(r => r[field]).filter(v => v != null);
@@ -677,7 +675,6 @@
         out.push(`<text class="ax" x="${LEFT + width / 2}" y="${TOP + height * .375 + 4}" text-anchor="middle">${message}</text>`);
       }
       svg.innerHTML = out.join("") + "<g></g>";
-      // Keep the scales for pointer updates between polls.
       const cursor = svg.lastElementChild;
       panel.mark = (point) => {
         if (!point) { cursor.replaceChildren(); return; }
