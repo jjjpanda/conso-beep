@@ -195,7 +195,7 @@ class MicRing:
         key_buf = self._slice_tail(max(seconds, KEY_WINDOW_S))
         mode, pc, conf = self._analyze_key_state(key_buf if key_buf is not None else short_buf)
         level_db, gain = ambient_level(short_buf)
-        root_hz, timbre, what = pick_from_key(flag, short_buf, SAMPLE_RATE, default_root, mode, pc, conf)
+        root_hz, timbre, what = pick_from_key(flag, default_root, mode, pc, conf)
         return root_hz, gain, timbre, f"{what}, ambient {level_db:.0f} dBFS"
 
     def _tempo(self):
@@ -255,7 +255,7 @@ class MicRing:
         else:
             key_str = KEY_SIGNATURES[pc]
             key_conf = round(float(conf), 3)
-            raw_root = key_root_hz(pc) if mode == "music" else quiet_hz
+            raw_root = key_root_hz(pc) if mode == "music" else DEFAULT_ROOT_HZ
 
         bpm, bpm_conf = self._tempo()
         snapshot = {

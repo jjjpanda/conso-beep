@@ -171,7 +171,7 @@ class _Daemon:
                 root_hz, gain, timbre = self.mic.resolve_for_args(request, gain_override=gain_override)
                 beat_ms = self.mic.room_beat_ms() if request.mic or request.auto_key else None
                 placement = self.resolve_spatial_fn(request)
-                request.snapshot = self._snapshot(placement, root_hz, gain, timbre)
+                request.snapshot = self._snapshot(placement, root_hz, gain, timbre, beat_ms)
                 gate = haptics.with_taps(lambda: True, placement[2])
 
                 def play():
@@ -251,7 +251,7 @@ class _Daemon:
                 return 0.0
             return remaining
 
-    def _snapshot(self, placement, root_hz, gain, timbre):
+    def _snapshot(self, placement, root_hz, gain, timbre, beat_ms):
         room_now = self.mic.snapshot_status()
         pan, muffle, ticks = placement
         return {
@@ -264,7 +264,7 @@ class _Daemon:
             "room_db": room_now["ambient_db"],
             "key": room_now["key"],
             "key_confidence": room_now["key_confidence"],
-            "bpm": room_now["bpm"],
+            "bpm": round(60000 / beat_ms) if beat_ms else None,
             "user_idle_s": idle_seconds(),
         }
 

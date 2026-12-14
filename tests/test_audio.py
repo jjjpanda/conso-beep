@@ -147,6 +147,10 @@ class TestRoom(unittest.TestCase):
         silent = np.zeros(synth.SAMPLE_RATE, dtype=np.float32)
         self.assertEqual(room.detect_quiet_freq(silent, synth.SAMPLE_RATE, quiet=True, default=512.0), 512.0)
 
+    def test_talking_uses_default_root_and_music_uses_key(self):
+        self.assertEqual(room.pick_from_key("--mic", 512.0, "talking", 7, 0.2)[0], 512.0)
+        self.assertEqual(room.pick_from_key("--mic", 512.0, "music", 7, 0.6)[0], room.key_root_hz(7))
+
     def test_ambient_level(self):
         silent_db, silent_gain = room.ambient_level(np.zeros(synth.SAMPLE_RATE, dtype=np.float32))
         self.assertLess(silent_db, -100.0)
