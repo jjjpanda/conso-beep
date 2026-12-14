@@ -66,6 +66,18 @@ export default Plugin.define({
           run(event, event.data.sessionID, ["--clear"])
         }
       }),
+      context.data.on("session.tool.failed", (event) => {
+        if (owns(context, event.data.sessionID)) {
+          beep("tool-fail", event)
+        }
+      }),
+      ...["permission.replied", "form.replied", "form.cancelled"].map((type) =>
+        context.data.on(type, (event) => {
+          if (owns(context, event.data.sessionID)) {
+            run(event, event.data.sessionID, ["--clear"])
+          }
+        }),
+      ),
     ]
     return () => {
       for (const stop of unsubs) stop()

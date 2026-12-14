@@ -258,6 +258,9 @@ class PlayRequest:
     queued_at: float = 0.0
     superseded: bool = False
     started: bool = False
+    phase: str = "waiting"
+    played_at: float = 0.0
+    snapshot: dict[str, Any] | None = None
 
     def to_payload(self) -> dict[str, Any]:
         payload: dict[str, Any] = {"notes": [[s, v, ms] for s, v, ms in self.notes]}

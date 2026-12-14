@@ -132,13 +132,13 @@ def build_arg_parser():
     )
     parser.add_argument("--verbose", action="store_true", help="detect and log spatial settings to stderr")
     parser.add_argument("--wait-idle", action="store_true", help="wait for a pause in typing before playing")
-    parser.add_argument("--session", type=parse_session, help="scope queue, clear and cooldown within this terminal")
+    parser.add_argument("--session", type=parse_session, help="scope queue and clear within this terminal")
     parser.add_argument(
         "--cooldown",
         type=parse_clamped_float(0.0, 60.0, "--cooldown"),
         default=None,
         metavar="SECONDS",
-        help="minimum seconds between beeps from the same terminal session (default 5, 0 disables)",
+        help="seconds a beep waits before playing, so a clear can cancel it (default 5, 0 disables)",
     )
     parser.add_argument(
         "--sync",
@@ -150,7 +150,9 @@ def build_arg_parser():
     )
     parser.add_argument("--listen", action="store_true", help="run the HTTP dashboard and rolling-buffer mic daemon")
     parser.add_argument(
-        "--clear", action="store_true", help="drop queued beeps from this terminal session, e.g. on prompt submit"
+        "--clear",
+        action="store_true",
+        help="drop queued beeps from this terminal session, e.g. on prompt submit; with --melody, only that melody",
     )
     parser.add_argument(
         "--port", type=parse_port, default=None, help=f"daemon port (default {DAEMON_PORT}, or CONSO_BEEP_PORT)"
@@ -324,12 +326,14 @@ def dispatch_play(args, notes, placement=None, port=DAEMON_PORT):
 
 
 def _clear_daemon(args, parser, port):
-    if args.listen or args.sync or args.melody or args.notes:
-        parser.error("--clear cannot be combined with --listen, --sync, --melody or notes")
+    if args.listen or args.sync or args.notes:
+        parser.error("--clear cannot be combined with --listen, --sync or notes")
     try:
         payload: dict = {"lineage": lineage()}
         if args.session is not None:
             payload["session"] = args.session
+        if args.melody is not None:
+            payload["melody"] = args.melody
         http_post_json("/api/clear", payload, port=port)
     except OSError:
         pass

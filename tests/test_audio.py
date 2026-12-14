@@ -74,6 +74,13 @@ class TestSynth(unittest.TestCase):
         self.assertGreater(float(np.abs(out).max()), 0.0)
         self.assertFalse(np.allclose(out[:, 0], out[:, 1]))
 
+    def test_tempo_scale_snaps_spacing_to_room_beat(self):
+        notes = [(0, 1, 84), (-3, 1, 84), (-7, 1, 185)]
+        self.assertEqual(synth.tempo_scale(notes), synth.TEMPO)
+        self.assertEqual(synth.tempo_scale([(0, 1, 99)], 500.0), synth.TEMPO)
+        self.assertAlmostEqual(synth.tempo_scale(notes, 500.0) * 84, 62.5)
+        self.assertAlmostEqual(synth.tempo_scale(notes, 437.5), synth.TEMPO * synth.TEMPO_FIT[1])
+
     def test_reset_device_handles_missing_private_hooks(self):
         with patch.object(synth, "sd", SimpleNamespace()):
             self.assertFalse(synth.reset_device())
@@ -107,6 +114,20 @@ class TestRoom(unittest.TestCase):
         self.assertEqual(candidates[0][0], 0)
         self.assertEqual(room.KEY_SIGNATURES[candidates[0][0]], "C / Am")
         self.assertGreater(candidates[0][1], 0.8)
+
+    def test_detect_tempo(self):
+        sr = synth.SAMPLE_RATE
+        rng = np.random.default_rng(0)
+        x = 0.05 * rng.standard_normal(15 * sr)
+        hit = np.sin(2 * np.pi * 440 * np.arange(2000) / sr) * np.exp(-np.arange(2000) / sr * 60)
+        for onset in np.arange(0, 14.5, 0.4):
+            x[int(onset * sr) : int(onset * sr) + 2000] += hit
+        bpm, conf = room.detect_tempo(x.astype(np.float32), sr)
+        assert bpm is not None
+        self.assertAlmostEqual(bpm, 150, delta=3)
+        self.assertGreater(conf, mic.TEMPO_CONFIDENCE_THRESHOLD)
+        self.assertLess(room.detect_tempo(rng.standard_normal(15 * sr), sr)[1], mic.TEMPO_CONFIDENCE_THRESHOLD)
+        self.assertEqual(room.detect_tempo(np.zeros(sr), sr), (None, 0.0))
 
     def test_compute_chroma_silence_and_empty(self):
         empty = np.array([], dtype=np.float32)

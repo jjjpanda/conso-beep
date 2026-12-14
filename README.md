@@ -23,8 +23,8 @@ A daemon on port `47392` plays beeps and serves a dashboard.
 - Chimes pan toward your terminal's screen. Other desktops sound muffled.
 - `--wait-idle` waits for a typing pause, 5s at most.
 - `--clear` drops queued beeps. Run it when a prompt is sent.
-- Use the same `--session ID` for playback and clearing to give each tab its own queue and cooldown within a terminal.
-- `--cooldown` sets the gap between beeps. The default is 5s.
+- Use the same `--session ID` for playback and clearing to give each tab its own queue within a terminal.
+- `--cooldown` sets how long a beep waits before it plays. A clear in that time cancels it. The default is 5s.
 
 ## Privacy
 
