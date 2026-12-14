@@ -25,7 +25,11 @@
       background: var(--bg);
       color: var(--text);
     }
-    .wrap { max-width: 1100px; margin: 0 auto; display: grid; gap: 16px; }
+    .wrap { max-width: 1440px; margin: 0 auto; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) 380px; align-items: start; }
+    .wrap > header { grid-column: 1 / -1; }
+    .col { display: grid; gap: 16px; min-width: 0; }
+    .scroll { overflow-x: auto; }
+    @media (max-width: 1000px) { .wrap { grid-template-columns: minmax(0, 1fr); } }
     header, .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     header { justify-content: space-between; }
     h1 { margin: 0; font-size: 18px; font-weight: 600; }
@@ -67,11 +71,11 @@
     summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-top: 12px; }
     details .row { margin-top: 10px; }
     #playStatus { font-size: 12px; color: var(--muted); min-height: 16px; margin-top: 8px; }
-    #roomCard { position: relative; }
+    #roomCard { position: sticky; top: 20px; }
+    @media (max-width: 1000px) { #roomCard { position: relative; top: 0; } }
     #roomCard summary { margin: 0; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
     #roomCard h3 { margin: 8px 0 2px; font-size: 12px; font-weight: 500; color: var(--muted); }
-    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    #roomCard svg { display: block; width: 100%; height: auto; }
+    #roomCard svg { display: block; width: 100%; max-width: 348px; height: auto; }
     .ax { fill: var(--muted); font-size: 11px; font-family: ui-monospace, Consolas, monospace; }
     .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
     .legend i { display: inline-block; width: 16px; height: 0; margin-right: 6px; vertical-align: middle; border-top: 2px solid; }
@@ -96,6 +100,7 @@
       </div>
     </header>
 
+    <div class="col">
     <section class="card">
       <div class="row">
         <span class="k">Volume</span>
@@ -107,28 +112,9 @@
       </div>
     </section>
 
-    <section id="roomCard" class="card">
-      <details id="roomDetails">
-      <summary>Room, last 5 minutes</summary>
-      <div class="legend" style="margin-top:10px">
-        <span><i style="border-color:#338ced"></i>key confidence</span>
-        <span><i style="border-color:#e76624"></i>tempo confidence</span>
-        <span><i style="border-color:#338ced;border-top-style:dashed"></i>music on / off</span>
-        <span><i style="border-color:#e76624;border-top-style:dotted"></i>tempo used</span>
-        <span><i class="band"></i>music mode</span>
-      </div>
-      <h3>Confidence</h3>
-      <svg id="chartConf"></svg>
-      <div class="pair">
-        <div><h3>Loudness (dB)</h3><svg id="chartDb"></svg></div>
-        <div><h3>Tempo (BPM)</h3><svg id="chartBpm"></svg></div>
-      </div>
-      </details>
-      <div id="chartTip"></div>
-    </section>
-
     <section class="card">
       <h2>Beeps</h2>
+      <div class="scroll">
       <table>
         <thead>
           <tr>
@@ -138,6 +124,7 @@
         </thead>
         <tbody id="logBody"></tbody>
       </table>
+      </div>
     </section>
 
     <section class="card">
@@ -171,6 +158,27 @@
       </details>
       <div id="playStatus"></div>
     </section>
+    </div>
+
+    <aside id="roomCard" class="card">
+      <details id="roomDetails">
+      <summary>Room, last 5 minutes</summary>
+      <div class="legend" style="margin-top:10px">
+        <span><i style="border-color:#338ced"></i>key confidence</span>
+        <span><i style="border-color:#e76624"></i>tempo confidence</span>
+        <span><i style="border-color:#338ced;border-top-style:dashed"></i>music on / off</span>
+        <span><i style="border-color:#e76624;border-top-style:dotted"></i>tempo used</span>
+        <span><i class="band"></i>music mode</span>
+      </div>
+      <h3>Confidence</h3>
+      <svg id="chartConf"></svg>
+      <h3>Loudness (dB)</h3>
+      <svg id="chartDb"></svg>
+      <h3>Tempo (BPM)</h3>
+      <svg id="chartBpm"></svg>
+      </details>
+      <div id="chartTip"></div>
+    </aside>
   </div>
 
   <script>
@@ -291,19 +299,19 @@
     }
 
     const HISTORY_MS = 5 * 60 * 1000;
-    const CHART_L = 44, CHART_T = 8, CHART_B = 20;
+    const CHART_L = 34, CHART_T = 8, CHART_B = 20;
     const history = [];
     let thresholds = null;
     let hover = null;
     const PANELS = [
       {
-        id: "chartConf", w: 1000, h: 100, r: 60, range: () => [0, 1], fmt: (v) => v.toFixed(1),
+        id: "chartConf", w: 348, h: 130, r: 42, range: () => [0, 1], fmt: (v) => v.toFixed(1),
         series: [{ f: "keyConf", color: "#338ced", label: "key" }, { f: "bpmConf", color: "#e76624", label: "tempo" }],
         rules: (th) => [[th.music_on, "#338ced", "6 4"], [th.music_off, "#338ced", "6 4"], [th.tempo, "#e76624", "2 3"]],
         bands: true
       },
-      { id: "chartDb", w: 500, h: 70, r: 10, range: autoRange("db", 6), fmt: (v) => v.toFixed(0), series: [{ f: "db", color: "#338ced" }] },
-      { id: "chartBpm", w: 500, h: 70, r: 10, range: autoRange("bpm", 20), fmt: (v) => v.toFixed(0), series: [{ f: "bpm", color: "#338ced" }] }
+      { id: "chartDb", w: 348, h: 100, r: 42, range: autoRange("db", 6), fmt: (v) => v.toFixed(0), series: [{ f: "db", color: "#338ced" }] },
+      { id: "chartBpm", w: 348, h: 100, r: 42, range: autoRange("bpm", 20), fmt: (v) => v.toFixed(0), series: [{ f: "bpm", color: "#338ced" }] }
     ];
 
     function autoRange(field, minSpan) {
@@ -348,7 +356,7 @@
         out.push(`<line x1="${CHART_L}" x2="${p.w - p.r}" y1="${y(v)}" y2="${y(v)}" stroke="#2a2f3a"/>`);
         out.push(`<text class="ax" x="${CHART_L - 6}" y="${y(v) + 4}" text-anchor="end">${p.fmt(v)}</text>`);
       }
-      for (let m = 0; m <= 5; m += p.w < 1000 ? 5 : 1) {
+      for (let m = 0; m <= 5; m++) {
         out.push(`<text class="ax" x="${x(now - m * 60000)}" y="${p.h - 4}" text-anchor="middle">${m ? "-" + m + "m" : "now"}</text>`);
       }
       for (const [v, color, dash] of p.rules && thresholds ? p.rules(thresholds) : []) {
