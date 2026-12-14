@@ -20,7 +20,7 @@ from .input_idle import close as close_idle
 from .request import MELODIES, PlayRequest, parse_lineage, parse_note, parse_session
 
 DAEMON_IDLE_S = 600
-DEFAULT_COOLDOWN_S = 5.0
+DEFAULT_COOLDOWN_S = 10.0
 LOG_SIZE = 20
 COOLDOWN_POLL_S = 0.1
 DAEMON_MAX_MSG_BYTES = 65536
@@ -37,6 +37,10 @@ class _DaemonHTTPServer(http.server.ThreadingHTTPServer):
         if exclusive is not None:
             self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
         super().server_bind()
+
+
+def _version_mismatch():
+    return 409, {"error": "version mismatch", "version": __version__}
 
 
 class _Daemon:
@@ -311,7 +315,7 @@ class _Daemon:
     def play(self, body):
         if isinstance(body, dict) and "version" in body:
             if body["version"] != __version__:
-                return 409, {"error": "version mismatch", "version": __version__}
+                return _version_mismatch()
             queued = True
         else:
             queued = False
@@ -331,6 +335,8 @@ class _Daemon:
     def clear(self, body):
         if not isinstance(body, dict):
             return 400, {"error": "expected JSON object"}
+        if body.get("version", __version__) != __version__:
+            return _version_mismatch()
         try:
             lineage = parse_lineage(body.get("lineage"))
             session = parse_session(body["session"]) if "session" in body else None
@@ -471,7 +477,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if status == 409:
                 self.state.request_stop()
         elif path == "/api/clear":
-            self._send_json(*self.state.clear(body))
+            status, payload = self.state.clear(body)
+            self._send_json(status, payload)
+            if status == 409:
+                self.state.request_stop()
         elif path == "/api/controls":
             self._send_json(*self.state.update_controls(body))
         elif path == "/api/stop":

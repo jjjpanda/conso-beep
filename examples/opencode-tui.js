@@ -16,6 +16,14 @@ function owns(context, sessionID) {
   return context.ui.tabs.list().some((tab) => tab.sessionID === rootID)
 }
 
+const QUIET_TOOL_ERRORS = ["permission.rejected", "aborted"]
+
+function formSession(context, sessionID) {
+  if (sessionID !== "global") return sessionID
+  const route = context.ui.router.current()
+  return route.type === "session" ? context.data.session.root(route.sessionID) : sessionID
+}
+
 function cwdOf(context, event) {
   return (
     event.location?.directory ||
@@ -57,8 +65,9 @@ export default Plugin.define({
         }
       }),
       context.data.on("form.created", (event) => {
-        if (owns(context, event.data.form.sessionID)) {
-          beep("question", event, event.data.form.sessionID)
+        const sessionID = formSession(context, event.data.form.sessionID)
+        if (owns(context, sessionID)) {
+          beep("question", event, sessionID)
         }
       }),
       context.data.on("session.inbox.enqueued", (event) => {
@@ -67,14 +76,20 @@ export default Plugin.define({
         }
       }),
       context.data.on("session.tool.failed", (event) => {
-        if (owns(context, event.data.sessionID)) {
+        if (!QUIET_TOOL_ERRORS.includes(event.data.error.type) && owns(context, event.data.sessionID)) {
           beep("tool-fail", event)
+        }
+      }),
+      context.data.on("session.execution.interrupted", (event) => {
+        if (event.data.reason !== "shutdown" && owns(context, event.data.sessionID)) {
+          run(event, event.data.sessionID, ["--clear"])
         }
       }),
       ...["permission.replied", "form.replied", "form.cancelled"].map((type) =>
         context.data.on(type, (event) => {
-          if (owns(context, event.data.sessionID)) {
-            run(event, event.data.sessionID, ["--clear"])
+          const sessionID = formSession(context, event.data.sessionID)
+          if (owns(context, sessionID)) {
+            run(event, sessionID, ["--clear"])
           }
         }),
       ),

@@ -205,6 +205,8 @@ class TestDaemonLogic(unittest.TestCase):
             self.assertEqual(d.clear({"lineage": [300, 50], "melody": "permission"})[0], 200)
         self.assertEqual((perm.phase, fail.phase), ("cleared", "waiting"))
         self.assertEqual(d.clear({"lineage": [300, 50], "melody": "nope"})[0], 400)
+        self.assertEqual(d.clear({"lineage": [300, 50], "melody": "permission", "version": "0.0.0"})[0], 409)
+        self.assertEqual(fail.phase, "waiting")
 
     def test_clear_supersedes_same_session(self):
         d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
@@ -375,9 +377,13 @@ class TestEntryPoint(unittest.TestCase):
             initial = spawn.call_args.kwargs["init_payload"]
             self.assertEqual(PlayRequest.from_payload(initial).session, "tab")
             beep.main(["--session", "tab", "--clear"])
-            self.assertEqual(post.call_args.args, ("/api/clear", {"lineage": [100], "session": "tab"}))
+            self.assertEqual(
+                post.call_args.args, ("/api/clear", {"lineage": [100], "version": __version__, "session": "tab"})
+            )
             beep.main(["--clear", "--melody", "permission"])
-            self.assertEqual(post.call_args.args, ("/api/clear", {"lineage": [100], "melody": "permission"}))
+            self.assertEqual(
+                post.call_args.args, ("/api/clear", {"lineage": [100], "version": __version__, "melody": "permission"})
+            )
 
     def test_verbose_dispatch_survives_deleted_cwd(self):
         with (

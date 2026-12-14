@@ -329,7 +329,7 @@ def _clear_daemon(args, parser, port):
     if args.listen or args.sync or args.notes:
         parser.error("--clear cannot be combined with --listen, --sync or notes")
     try:
-        payload: dict = {"lineage": lineage()}
+        payload: dict = {"lineage": lineage(), "version": __version__}
         if args.session is not None:
             payload["session"] = args.session
         if args.melody is not None:
