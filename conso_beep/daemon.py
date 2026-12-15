@@ -10,17 +10,18 @@ import socket
 import sys
 import threading
 import time
+from collections import deque
 from typing import Any, cast
 
 from . import __version__, haptics, hostwin, mic, room, synth
 from .constants import DAEMON_PORT
 from .input_idle import INPUT_IDLE_S, idle_seconds, wait_for_idle
 from .input_idle import close as close_idle
-from .request import MELODIES, PlayRequest, parse_lineage, parse_session
+from .request import MELODIES, PlayRequest, parse_lineage, parse_note, parse_session
 
 DAEMON_IDLE_S = 600
-DEFAULT_COOLDOWN_S = 5.0
-MAX_COOLDOWN_S = 60.0
+DEFAULT_COOLDOWN_S = 10.0
+LOG_SIZE = 20
 COOLDOWN_POLL_S = 0.1
 DAEMON_MAX_MSG_BYTES = 65536
 DASHBOARD_HTML = pathlib.Path(__file__).with_name("dashboard.html")
@@ -38,10 +39,15 @@ class _DaemonHTTPServer(http.server.ThreadingHTTPServer):
         super().server_bind()
 
 
+def _version_mismatch():
+    return 409, {"error": "version mismatch", "version": __version__}
+
+
 class _Daemon:
     def __init__(self, resolve_spatial_fn, melodies=MELODIES):
         self.resolve_spatial_fn = resolve_spatial_fn
         self.melodies = melodies
+        self.melody_by_notes = {tuple(parse_note(t) for t in v): k for k, v in melodies.items()}
         self.token = secrets.token_hex(16)
         self.controls: dict[str, Any] = {"muted": False, "gain_override": None, "keep_alive": False}
         self.state_lock = threading.Lock()
@@ -53,7 +59,7 @@ class _Daemon:
         self.play_queue: queue.Queue[PlayRequest | None] = queue.Queue()
         self.dashboard_queue: queue.Queue[PlayRequest | None] = queue.Queue()
         self.waiting: list[PlayRequest] = []
-        self.played: list[tuple[list[int], str | None, float]] = []
+        self.log: deque[PlayRequest] = deque(maxlen=LOG_SIZE)
         self.active_threads: set[threading.Thread] = set()
 
     def _waiting_locked(self, session):
@@ -64,11 +70,13 @@ class _Daemon:
         for older, anchor in zip(held, anchors, strict=True):
             if not older.started and anchor is not None and anchor in chain:
                 older.superseded = True
-                request.queued_at = min(request.queued_at, older.queued_at)
+                older.phase = "replaced" if request.notes else "cleared"
 
-    def supersede(self, request):
+    def supersede(self, request, melody=None):
         with self.state_lock:
             held = self._waiting_locked(request.session)
+        if melody is not None:
+            held = [r for r in held if self.melody_by_notes.get(tuple(r.notes)) == melody]
         anchors = hostwin.anchors([older.lineage or [] for older in held]) if held and request.lineage else []
         if not anchors:
             return
@@ -76,18 +84,8 @@ class _Daemon:
             self._apply_supersede_locked(request, held, anchors)
 
     def cooldown_left(self, request):
-        cooldown = DEFAULT_COOLDOWN_S if request.cooldown is None else request.cooldown
-        chain = request.lineage or []
-        if not chain or cooldown <= 0:
-            return 0.0
-        now = time.monotonic()
-        with self.state_lock:
-            played = [(pids, ts) for pids, session, ts in self.played if session == request.session]
-        anchors = hostwin.anchors([pids for pids, _ in played])
-        last = max(
-            (ts for (_, ts), a in zip(played, anchors, strict=True) if a is not None and a in chain), default=None
-        )
-        return 0.0 if last is None else max(0.0, cooldown - (now - last))
+        delay = DEFAULT_COOLDOWN_S if request.cooldown is None else request.cooldown
+        return max(0.0, request.queued_at + delay - time.monotonic())
 
     def wait_cooldown(self, request):
         deadline = time.monotonic() + self.cooldown_left(request)
@@ -95,7 +93,7 @@ class _Daemon:
             if self.cancelled() or request.superseded:
                 return False
             time.sleep(min(left, COOLDOWN_POLL_S))
-        return True
+        return not (self.cancelled() or request.superseded)
 
     def enqueue(self, request):
         request.superseded = False
@@ -110,6 +108,7 @@ class _Daemon:
             if anchors:
                 self._apply_supersede_locked(request, held, anchors)
             self.waiting.append(request)
+            self.log.append(request)
             self.activity["ts"] = request.queued_at
             self.activity["pending"] += 1
             self.play_queue.put(request)
@@ -122,6 +121,9 @@ class _Daemon:
             if self.stop_event.is_set():
                 return False
             request.queued_at = time.monotonic()
+            request.cooldown = 0.0
+            request.session = request.session or "dashboard"
+            self.log.append(request)
             self.activity["ts"] = request.queued_at
             self.activity["playing"] += 1
             self.dashboard_queue.put(request)
@@ -140,33 +142,36 @@ class _Daemon:
             override = self.controls["gain_override"]
         return default_gain if override is None else float(override)
 
-    def _record_played_locked(self, request):
-        if request.lineage:
-            now = time.monotonic()
-            self.played = [entry for entry in self.played if now - entry[2] < MAX_COOLDOWN_S]
-            self.played.append((request.lineage, request.session, now))
+    def _await_turn(self, request):
+        with self.state_lock:
+            if self.controls["muted"] or request.superseded:
+                return False
+        if not self.wait_cooldown(request):
+            return False
+        if not request.wait_idle:
+            return True
+        with self.state_lock:
+            if request.superseded:
+                return False
+            request.phase = "typing"
+        return wait_for_idle(lambda: self.cancelled() or request.superseded)
 
     def play_request(self, request):
         try:
-            with self.state_lock:
-                if self.controls["muted"] or getattr(request, "superseded", False):
-                    return
-            if not self.wait_cooldown(request):
-                return
-            if request.wait_idle and not wait_for_idle(
-                lambda: self.cancelled() or request.superseded,
-                since=request.queued_at,
-            ):
+            if not self._await_turn(request):
                 return
             with self.playback_lock:
                 with self.state_lock:
                     if self.stop_event.is_set() or self.controls["muted"] or getattr(request, "superseded", False):
                         return
                     request.started = True
-                    self._record_played_locked(request)
+                    request.phase = "playing"
+                    request.played_at = time.monotonic()
                     gain_override = self.controls["gain_override"]
                 root_hz, gain, timbre = self.mic.resolve_for_args(request, gain_override=gain_override)
+                beat_ms = self.mic.room_beat_ms() if request.mic or request.auto_key else None
                 placement = self.resolve_spatial_fn(request)
+                request.snapshot = self._snapshot(placement, root_hz, gain, timbre, beat_ms)
                 gate = haptics.with_taps(lambda: True, placement[2])
 
                 def play():
@@ -179,6 +184,7 @@ class _Daemon:
                         timbre=timbre,
                         before_play=gate,
                         get_gain=lambda: self.live_gain(gain),
+                        beat_ms=beat_ms,
                     )
 
                 self.mic.mute_playback()
@@ -193,9 +199,9 @@ class _Daemon:
                         raise
                 finally:
                     self.mic.unmute_playback()
-                    with self.state_lock:
-                        self._record_played_locked(request)
+                request.phase = "played"
         except Exception as e:
+            request.phase = "error"
             print(f"[beep] daemon playback error: {e!r}", file=sys.stderr)
 
     def _process(self, request, on_done):
@@ -205,6 +211,8 @@ class _Daemon:
         finally:
             with self.state_lock:
                 on_done(request)
+                if request.phase in ("waiting", "typing", "playing"):
+                    request.phase = "stopped" if self.stop_event.is_set() else "muted"
                 self.active_threads.discard(threading.current_thread())
                 self.activity["ts"] = time.monotonic()
                 if self.activity["pending"] == 0 and self.activity["playing"] == 0:
@@ -243,6 +251,36 @@ class _Daemon:
                 return 0.0
             return remaining
 
+    def _snapshot(self, placement, root_hz, gain, timbre, beat_ms):
+        room_now = self.mic.snapshot_status()
+        pan, muffle, ticks = placement
+        return {
+            "pan": pan,
+            "muffle": muffle,
+            "ticks": ticks,
+            "root_hz": root_hz,
+            "gain": gain,
+            "tone": timbre,
+            "room_db": room_now["ambient_db"],
+            "key": room_now["key"],
+            "key_confidence": room_now["key_confidence"],
+            "bpm": round(60000 / beat_ms) if beat_ms else None,
+            "user_idle_s": idle_seconds(),
+        }
+
+    def _log_row(self, r, now):
+        return {
+            "melody": self.melody_by_notes.get(tuple(r.notes)) or f"{len(r.notes)} notes",
+            "session": r.session,
+            "folder": pathlib.PurePath(r.cwd).name if r.cwd else None,
+            "pid": (r.lineage or [None])[0],
+            "status": r.phase,
+            "ago_s": round(now - r.queued_at, 1),
+            "starts_in_s": round(self.cooldown_left(r), 1) if r.phase == "waiting" else None,
+            "waited_s": round(r.played_at - r.queued_at, 1) if r.played_at else None,
+            **(r.snapshot or {}),
+        }
+
     def status(self):
         mic_status = self.mic.snapshot_status()
         with self.state_lock:
@@ -255,14 +293,22 @@ class _Daemon:
                 idle_remaining = max(0, round(DAEMON_IDLE_S - (time.monotonic() - self.activity["ts"])))
             ctrl["idle_remaining_s"] = idle_remaining
             pending = self.activity["pending"]
+            now = time.monotonic()
+            log = [self._log_row(r, now) for r in reversed(self.log)]
         input_idle_s = idle_seconds()
         return {
             "mic": mic_status,
             "controls": ctrl,
             "queue": pending,
+            "log": log,
             "input": {
                 "idle_s": input_idle_s,
                 "idle": None if input_idle_s is None else input_idle_s > INPUT_IDLE_S,
+            },
+            "thresholds": {
+                "music_on": room.MUSIC_CONFIDENCE_THRESHOLD,
+                "music_off": mic.MUSIC_EXIT_THRESHOLD,
+                "tempo": mic.TEMPO_CONFIDENCE_THRESHOLD,
             },
             "melodies": list(self.melodies.keys()),
             "melody_notes": {k: " ".join(v) for k, v in self.melodies.items()},
@@ -271,7 +317,7 @@ class _Daemon:
     def play(self, body):
         if isinstance(body, dict) and "version" in body:
             if body["version"] != __version__:
-                return 409, {"error": "version mismatch", "version": __version__}
+                return _version_mismatch()
             queued = True
         else:
             queued = False
@@ -291,13 +337,18 @@ class _Daemon:
     def clear(self, body):
         if not isinstance(body, dict):
             return 400, {"error": "expected JSON object"}
+        if body.get("version", __version__) != __version__:
+            return _version_mismatch()
         try:
             lineage = parse_lineage(body.get("lineage"))
             session = parse_session(body["session"]) if "session" in body else None
         except ValueError as e:
             return 400, {"error": str(e)}
+        melody = body.get("melody")
+        if melody is not None and (not isinstance(melody, str) or melody not in self.melodies):
+            return 400, {"error": "unknown melody"}
         if lineage:
-            self.supersede(PlayRequest(notes=[], lineage=lineage, session=session))
+            self.supersede(PlayRequest(notes=[], lineage=lineage, session=session), melody)
         return 200, {"ok": True}
 
     @staticmethod
@@ -428,7 +479,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if status == 409:
                 self.state.request_stop()
         elif path == "/api/clear":
-            self._send_json(*self.state.clear(body))
+            status, payload = self.state.clear(body)
+            self._send_json(status, payload)
+            if status == 409:
+                self.state.request_stop()
         elif path == "/api/controls":
             self._send_json(*self.state.update_controls(body))
         elif path == "/api/stop":
@@ -469,8 +523,12 @@ def _load_init_request(initial_request, melodies):
         return None
 
 
-def _play_fallback(initial_request, resolve_spatial_fn):
+def _play_fallback(initial_request, resolve_spatial_fn, port):
     if initial_request is None or not initial_request.notes:
+        return
+    from .beep import send_to_daemon
+
+    if send_to_daemon(initial_request, port=port, strict=True):
         return
     root_hz, gain, timbre = room.resolve_mic(initial_request)
     placement = resolve_spatial_fn(initial_request)
@@ -508,7 +566,7 @@ def serve(
     initial_request = _load_init_request(initial_request, melodies)
     server = _bind_server(port)
     if server is None:
-        _play_fallback(initial_request, resolve_spatial_fn)
+        _play_fallback(initial_request, resolve_spatial_fn, port)
         return 0
 
     state = _Daemon(resolve_spatial_fn, melodies)

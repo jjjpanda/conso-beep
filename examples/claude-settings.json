@@ -21,15 +21,6 @@
         ]
       },
       {
-        "matcher": "idle_prompt",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/abs/path/to/conso-beep --mic --wait-idle --melody idle"
-          }
-        ]
-      },
-      {
         "matcher": "elicitation_dialog",
         "hooks": [
           {
@@ -49,12 +40,49 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/abs/path/to/conso-beep --clear"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/abs/path/to/conso-beep --clear --melody permission"
+          }
+        ]
+      }
+    ],
     "PostToolUseFailure": [
       {
         "hooks": [
           {
             "type": "command",
+            "command": "/abs/path/to/conso-beep --clear --melody permission"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
             "command": "/abs/path/to/conso-beep --mic --wait-idle --melody tool-fail"
+          }
+        ]
+      }
+    ],
+    "ElicitationResult": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/abs/path/to/conso-beep --clear"
           }
         ]
       }

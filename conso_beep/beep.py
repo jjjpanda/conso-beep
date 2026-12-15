@@ -57,7 +57,7 @@ def build_arg_parser():
         prog="conso-beep",
         epilog=f"Mic SECONDS is capped at {MAX_RECORD_SECONDS:g}: a fresh recording with --sync, "
         f"otherwise a lookback over audio the daemon already heard. Without a mic mode or --volume, volume is {DEFAULT_GAIN:g}. "
-        "Use -- before negative semitones, e.g. conso-beep --root 440 -- -3,0.7,90",
+        "Use -- before negative semitones, e.g. conso-beep --root 440 -- -3,0.7,1/6",
     )
     root_group = parser.add_mutually_exclusive_group(required=False)
     root_group.add_argument(
@@ -94,7 +94,7 @@ def build_arg_parser():
         default=None,
         metavar="SECONDS",
         help=f"analyze SECONDS (default {DEFAULT_MIC_SECONDS}) of mic audio, "
-        "auto-detect music vs talking and use --auto-key or --avoid-speech behavior",
+        "auto-detect music vs talking and use --auto-key behavior or the default root",
     )
     parser.add_argument(
         "--pan",
@@ -132,13 +132,13 @@ def build_arg_parser():
     )
     parser.add_argument("--verbose", action="store_true", help="detect and log spatial settings to stderr")
     parser.add_argument("--wait-idle", action="store_true", help="wait for a pause in typing before playing")
-    parser.add_argument("--session", type=parse_session, help="scope queue, clear and cooldown within this terminal")
+    parser.add_argument("--session", type=parse_session, help="scope queue and clear within this terminal")
     parser.add_argument(
         "--cooldown",
         type=parse_clamped_float(0.0, 60.0, "--cooldown"),
         default=None,
         metavar="SECONDS",
-        help="minimum seconds between beeps from the same terminal session (default 5, 0 disables)",
+        help="seconds a beep waits before playing, so a clear can cancel it (default 10, 0 disables)",
     )
     parser.add_argument(
         "--sync",
@@ -150,7 +150,9 @@ def build_arg_parser():
     )
     parser.add_argument("--listen", action="store_true", help="run the HTTP dashboard and rolling-buffer mic daemon")
     parser.add_argument(
-        "--clear", action="store_true", help="drop queued beeps from this terminal session, e.g. on prompt submit"
+        "--clear",
+        action="store_true",
+        help="drop queued beeps from this terminal session, e.g. on prompt submit; with --melody, only that melody",
     )
     parser.add_argument(
         "--port", type=parse_port, default=None, help=f"daemon port (default {DAEMON_PORT}, or CONSO_BEEP_PORT)"
@@ -159,9 +161,9 @@ def build_arg_parser():
         "notes",
         nargs="*",
         type=parse_note,
-        metavar="semitones,vol,ms",
+        metavar="semitones,vol,beats",
         help="semitones from root (-48 to 48), snapped to the root's major scale; vol 0-1, 0 is a rest; "
-        "ms until the next note (0-10000), notes ring past it",
+        "beats until the next note (0-16, e.g. 1/8 or 0.125) at 96 BPM, or the room's tempo (daemon only) folded by octaves into 72-128 BPM; notes ring past it",
     )
     return parser
 
@@ -211,13 +213,15 @@ def http_post_json(path, payload, port=DAEMON_PORT, timeout=DAEMON_TIMEOUT_S):
     return (status, parsed)
 
 
-def send_to_daemon(request: PlayRequest, port=DAEMON_PORT):
+def send_to_daemon(request: PlayRequest, port=DAEMON_PORT, strict=False):
     try:
         status, _ = http_post_json(
             "/api/play", {**request.to_payload(), "version": __version__}, port=port, timeout=DAEMON_TIMEOUT_S
         )
     except OSError:
         return False
+    if strict:
+        return status is not None and 200 <= status < 300
     return status is None or not 400 <= status < 500
 
 
@@ -324,12 +328,14 @@ def dispatch_play(args, notes, placement=None, port=DAEMON_PORT):
 
 
 def _clear_daemon(args, parser, port):
-    if args.listen or args.sync or args.melody or args.notes:
-        parser.error("--clear cannot be combined with --listen, --sync, --melody or notes")
+    if args.listen or args.sync or args.notes:
+        parser.error("--clear cannot be combined with --listen, --sync or notes")
     try:
-        payload: dict = {"lineage": lineage()}
+        payload: dict = {"lineage": lineage(), "version": __version__}
         if args.session is not None:
             payload["session"] = args.session
+        if args.melody is not None:
+            payload["melody"] = args.melody
         http_post_json("/api/clear", payload, port=port)
     except OSError:
         pass

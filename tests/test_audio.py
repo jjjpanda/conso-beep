@@ -61,10 +61,10 @@ class TestSynth(unittest.TestCase):
 
     def test_render_phrase_rest_only(self):
         self.assertIsNone(synth.render_phrase(440.0, []))
-        self.assertIsNone(synth.render_phrase(440.0, [(0, 0.0, 100), (4, 0.0, 100)]))
+        self.assertIsNone(synth.render_phrase(440.0, [(0, 0.0, 1 / 8), (4, 0.0, 1 / 8)]))
 
     def test_render_phrase_stereo_multi_note(self):
-        out = synth.render_phrase(440.0, [(0, 0.8, 80), (4, 0.9, 120)], timbre="marimba")
+        out = synth.render_phrase(440.0, [(0, 0.8, 1 / 8), (4, 0.9, 1 / 6)], timbre="marimba")
         self.assertIsNotNone(out)
         assert out is not None
         self.assertEqual(out.ndim, 2)
@@ -73,6 +73,22 @@ class TestSynth(unittest.TestCase):
         self.assertTrue(np.isfinite(out).all())
         self.assertGreater(float(np.abs(out).max()), 0.0)
         self.assertFalse(np.allclose(out[:, 0], out[:, 1]))
+
+    def test_beat_length_snaps_room_beat_near_default(self):
+        self.assertEqual(synth.beat_length(), 625.0)
+        self.assertEqual(synth.beat_length(500.0), 500.0)
+        self.assertEqual(synth.beat_length(250.0), 500.0)
+        self.assertEqual(synth.beat_length(1000.0), 500.0)
+        self.assertEqual(synth.beat_length(400.0), 800.0)
+        self.assertAlmostEqual(synth.beat_length(440.0), 625.0 * synth.TEMPO_FIT[1])
+        self.assertAlmostEqual(synth.beat_length(450.0), 625.0 * synth.TEMPO_FIT[0])
+
+    def test_render_phrase_spaces_notes_by_beat_fraction(self):
+        for beat_ms, gap_ms in ((None, 78.125), (400.0, 100.0)):
+            with self.subTest(beat_ms=beat_ms), patch.object(synth, "place") as place:
+                synth.render_phrase(440.0, [(0, 1, 1 / 8), (4, 1, 1 / 8)], beat_ms=beat_ms)
+                first, second = (c.args[2] for c in place.call_args_list)
+                self.assertEqual(second - first, round(synth.SAMPLE_RATE * gap_ms / 1000))
 
     def test_reset_device_handles_missing_private_hooks(self):
         with patch.object(synth, "sd", SimpleNamespace()):
@@ -108,6 +124,20 @@ class TestRoom(unittest.TestCase):
         self.assertEqual(room.KEY_SIGNATURES[candidates[0][0]], "C / Am")
         self.assertGreater(candidates[0][1], 0.8)
 
+    def test_detect_tempo(self):
+        sr = synth.SAMPLE_RATE
+        rng = np.random.default_rng(0)
+        x = 0.05 * rng.standard_normal(15 * sr)
+        hit = np.sin(2 * np.pi * 440 * np.arange(2000) / sr) * np.exp(-np.arange(2000) / sr * 60)
+        for onset in np.arange(0, 14.5, 0.4):
+            x[int(onset * sr) : int(onset * sr) + 2000] += hit
+        bpm, conf = room.detect_tempo(x.astype(np.float32), sr)
+        assert bpm is not None
+        self.assertAlmostEqual(bpm, 150, delta=3)
+        self.assertGreater(conf, mic.TEMPO_CONFIDENCE_THRESHOLD)
+        self.assertLess(room.detect_tempo(rng.standard_normal(15 * sr), sr)[1], mic.TEMPO_CONFIDENCE_THRESHOLD)
+        self.assertEqual(room.detect_tempo(np.zeros(sr), sr), (None, 0.0))
+
     def test_compute_chroma_silence_and_empty(self):
         empty = np.array([], dtype=np.float32)
         silent = np.zeros(synth.SAMPLE_RATE, dtype=np.float32)
@@ -125,6 +155,10 @@ class TestRoom(unittest.TestCase):
     def test_detect_quiet_freq_silence_fallback(self):
         silent = np.zeros(synth.SAMPLE_RATE, dtype=np.float32)
         self.assertEqual(room.detect_quiet_freq(silent, synth.SAMPLE_RATE, quiet=True, default=512.0), 512.0)
+
+    def test_talking_uses_default_root_and_music_uses_key(self):
+        self.assertEqual(room.pick_from_key("--mic", 512.0, "talking", 7, 0.2)[0], 512.0)
+        self.assertEqual(room.pick_from_key("--mic", 512.0, "music", 7, 0.6)[0], room.key_root_hz(7))
 
     def test_ambient_level(self):
         silent_db, silent_gain = room.ambient_level(np.zeros(synth.SAMPLE_RATE, dtype=np.float32))

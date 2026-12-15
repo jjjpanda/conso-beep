@@ -7,212 +7,430 @@
   <style>
     :root {
       color-scheme: dark;
-      --bg: #111317;
-      --card: #191c22;
-      --border: #2a2f3a;
-      --text: #e6e9ef;
-      --muted: #8b93a6;
-      --accent: #58a6ff;
-      --ok: #3fb950;
-      --warn: #d29922;
-      --bad: #f85149;
+      --bg: #101113;
+      --card: #191a1e;
+      --control: #23252a;
+      --line: #303238;
+      --text: #f2f3f5;
+      --muted: #a2a6b0;
+      --accent: #75e2b5;
+      --tempo: #b29aff;
+      --danger: #ff9797;
+      --gap: clamp(16px, 1.5vw, 24px);
+      --pad: clamp(16px, 1.6vw, 26px);
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      padding: 20px;
-      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
       background: var(--bg);
       color: var(--text);
+      font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+      font-variant-numeric: tabular-nums;
     }
-    .wrap { max-width: 980px; margin: 0 auto; display: grid; gap: 16px; }
-    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    h1 { margin: 0; font-size: 18px; font-weight: 600; }
-    h2 { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-    .top-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 16px;
+    h1, h2, h3 { margin: 0; font-weight: 600; line-height: 1.25; }
+    h1 { font-size: 21px; letter-spacing: -.04em; }
+    h2 { font-size: 19px; letter-spacing: -.025em; }
+    h3 { font-size: 15px; }
+    button, select, input { font: inherit; color: inherit; }
+    button, select, input[type="text"] {
+      background: var(--control);
+      border: 1px solid #36383f;
+      border-radius: 8px;
+      padding: 0 12px;
+      min-height: 36px;
+      min-width: 0;
     }
-    .kv { display: grid; grid-template-columns: 120px 1fr; gap: 8px 12px; font-size: 13px; align-items: center; }
-    .k { color: var(--muted); }
-    .v { font-family: ui-monospace, Consolas, monospace; }
+    button, select, summary, input[type="range"], input[type="checkbox"] { cursor: pointer; }
+    button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-weight: 500; }
+    button:hover { background: #2d3036; border-color: #50545d; }
+    button:active { background: #393c42; }
+    button[aria-pressed="true"] { background: #1c342e; border-color: #325549; color: var(--accent); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    input { margin: 0; accent-color: var(--accent); }
+    input[type="range"] { width: 100%; min-width: 0; height: 28px; }
+    input[type="range"]::-webkit-slider-runnable-track {
+      background: linear-gradient(to right, var(--accent) var(--fill), #484b52 var(--fill));
+      height: 4px;
+      border-radius: 4px;
+    }
+    input[type="range"]::-webkit-slider-thumb { margin-top: -6px; }
+    input[type="checkbox"] { width: 16px; height: 16px; }
+    .icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+    .row { display: flex; align-items: center; gap: 10px; }
+    .between { justify-content: space-between; }
+    .muted, summary, label, th { color: var(--muted); }
+    .container { width: min(92%, 1560px); margin: auto; }
+    header { border-bottom: 1px solid var(--line); }
+    header > .row { min-height: 76px; }
+    .logo { color: var(--accent); width: 30px; height: 30px; stroke-width: 2.2; }
     .badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 10px;
+      margin-left: 6px;
+      border-radius: 20px;
       font-size: 12px;
-      font-weight: 600;
-      background: #252a34;
+      font-weight: 500;
+      background: var(--control);
       color: var(--muted);
     }
-    .badge.ok { background: rgba(63, 185, 80, 0.16); color: var(--ok); }
-    .badge.warn { background: rgba(210, 153, 34, 0.18); color: var(--warn); }
-    .badge.bad { background: rgba(248, 81, 73, 0.18); color: var(--bad); }
-    .meter-track {
-      width: 100%;
-      height: 8px;
-      background: #0b0d10;
-      border-radius: 4px;
-      overflow: hidden;
-      margin-top: 4px;
+    .ok { color: var(--accent); }
+    .warn { color: #efbf74; }
+    .bad, #stopBtn .icon { color: var(--danger); }
+    .badge.ok { background: #1b302a; }
+    .badge.bad { background: #3c2427; }
+    .badge::before, .status::before, .dot::before {
+      content: "";
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
     }
-    .meter-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.25s ease; }
-    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .controls-stack { display: grid; gap: 12px; }
-    button {
-      border: 1px solid var(--border);
-      background: #222630;
-      color: var(--text);
-      border-radius: 6px;
-      padding: 6px 12px;
-      font-size: 13px;
-      cursor: pointer;
+    .actions { font-size: 13px; }
+    .volume { padding-right: 20px; margin-right: 10px; border-right: 1px solid var(--line); }
+    #gainSlider { width: clamp(100px, 10vw, 170px); }
+    #gainVal { min-width: 4ch; text-align: right; }
+    #gainAutoBtn { min-height: 30px; padding: 0 10px; }
+    #stopBtn { background: transparent; }
+    #stopBtn:hover { border-color: var(--danger); }
+    #controlError:not(:empty) { padding: 8px 0; }
+    .wrap, .charts { display: grid; gap: var(--gap); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .wrap { align-items: start; padding: clamp(24px, 2.5vw, 40px) 0; row-gap: calc(var(--gap) + 6px); }
+    .card, dialog { background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+    .card { min-width: 0; padding: var(--pad); }
+    #roomCard { grid-column: 1 / -1; position: relative; }
+    .room-title { margin-bottom: 18px; }
+    .room-title h2 { font-size: 24px; }
+    .room-title .muted { font-size: 13px; gap: 7px; }
+    .room-title .icon { width: 16px; height: 16px; }
+    #roomReadout { color: var(--text); }
+    .period { margin-left: 8px; padding-left: 15px; border-left: 1px solid var(--line); }
+    .chart { padding-bottom: 16px; }
+    .chart h3 { color: #c1c4cc; }
+    .chart .between { min-height: 22px; }
+    #guides { gap: 6px; font-size: 12px; cursor: pointer; }
+    #guides input { width: 14px; height: 14px; }
+    #guideKey { margin-top: 12px; font-size: 12px; }
+    #guideKey:empty { display: none; }
+    .value {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      font-size: clamp(26px, 2.4vw, 36px);
+      font-weight: 550;
+      line-height: 1.25;
+      letter-spacing: -.04em;
+      margin: 8px 0 20px;
     }
-    button:hover { border-color: #444c5c; }
-    button.primary { background: rgba(63, 185, 80, 0.18); border-color: rgba(63, 185, 80, 0.45); color: var(--ok); }
-    button.danger { background: rgba(248, 81, 73, 0.16); border-color: rgba(248, 81, 73, 0.45); color: var(--bad); }
-    button.active { background: rgba(88, 166, 255, 0.2); border-color: var(--accent); color: var(--accent); }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    input[type="range"] { flex: 1; min-width: 120px; }
-    input[type="text"], select {
-      padding: 6px 10px;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-      background: #0d0f13;
-      color: var(--text);
-      font-size: 13px;
-    }
-    input[type="text"] {
-      flex: 1;
-      min-width: 200px;
-      font-family: ui-monospace, Consolas, monospace;
-    }
-    label.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; }
-    .play-status { font-size: 12px; color: var(--muted); min-height: 16px; }
-    .play-status.bad { color: var(--bad); }
-    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-    .banner {
-      display: none;
-      padding: 10px 14px;
+    .value small { font-size: 14px; color: var(--muted); font-weight: 450; letter-spacing: 0; }
+    .dot::before { margin-right: 6px; vertical-align: 2px; background: var(--accent); }
+    .dot.tempo::before { background: var(--tempo); }
+    #tempoConf { margin-left: clamp(8px, 1vw, 18px); }
+    .plot { display: block; width: 100%; height: clamp(182px, 15vw, 242px); cursor: crosshair; }
+    .ax { fill: var(--muted); font-size: 12px; }
+    #chartTip {
+      position: absolute;
+      pointer-events: none;
+      white-space: pre;
+      background: #101114;
+      border: 1px solid #44474f;
       border-radius: 8px;
-      background: rgba(248, 81, 73, 0.16);
-      border: 1px solid rgba(248, 81, 73, 0.45);
-      color: var(--bad);
+      padding: 10px 12px;
       font-size: 13px;
+      line-height: 1.6;
+      box-shadow: 0 6px 18px #0005;
+    }
+    .panel-title { min-height: 26px; margin-bottom: 18px; }
+    .panel-title .icon { color: var(--muted); width: 20px; height: 20px; }
+    #test { grid-column: 3; grid-row: 2; }
+    #melodyBtns, .options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    #melodyBtns button { justify-content: flex-start; gap: 12px; height: 44px; padding: 0 16px; }
+    #melodyBtns button::before {
+      content: "";
+      border-block: 6px solid transparent;
+      border-left: 9px solid var(--accent);
+    }
+    #melodyBtns button:hover { border-color: #548673; }
+    #playStatus { font-size: 13px; overflow-wrap: anywhere; }
+    #playStatus:not(:empty) { margin-top: 12px; }
+    details { margin-top: 18px; border-top: 1px solid var(--line); }
+    summary { padding-top: 16px; list-style: none; font-weight: 500; }
+    summary::-webkit-details-marker { display: none; }
+    summary:hover { color: var(--text); }
+    details[open] summary .icon { transform: rotate(180deg); }
+    .options { grid-template-columns: minmax(0, 1fr) minmax(104px, 44%); margin-top: 16px; font-size: 13px; gap: 14px; }
+    select, input[type="text"] { background: var(--bg); color: var(--text); width: 100%; }
+    select { margin-top: 6px; padding-inline: 8px; }
+    .check { align-self: end; min-height: 36px; color: var(--text); cursor: pointer; }
+    .sliders, #customPlayForm { grid-column: 1 / -1; }
+    .sliders { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .sliders output { color: var(--text); }
+    #customPlayForm .row { margin-top: 6px; }
+    #notesInput { font-family: ui-monospace, Consolas, monospace; }
+    #log { grid-column: 1 / 3; grid-row: 2; padding-inline: 0; padding-bottom: 0; overflow: hidden; }
+    #log .panel-title { padding-inline: var(--pad); }
+    #logCount { color: var(--muted); background: #292b30; border-radius: 6px; padding: 2px 7px; font-size: 12px; }
+    .scroll { max-height: 288px; overflow: auto; scrollbar-width: thin; scrollbar-color: #4d5059 transparent; }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+    th, td { padding: 0 10px; text-align: left; white-space: nowrap; }
+    th { position: sticky; top: 0; height: 36px; background: #202126; font-weight: 500; z-index: 1; }
+    td { height: 42px; border-top: 1px solid var(--line); color: #c9ccd3; }
+    th:first-child, td:first-child { padding-left: var(--pad); }
+    td:first-child { color: var(--muted); }
+    th:nth-child(n+5), td:nth-child(n+5) { text-align: right; }
+    th:last-child, td:last-child { padding-right: calc(var(--pad) + 26px); }
+    td:last-child { position: relative; }
+    td:last-child::after {
+      content: "";
+      position: absolute;
+      right: var(--pad);
+      top: calc(50% - 4px);
+      width: 6px;
+      height: 6px;
+      border: solid var(--muted);
+      border-width: 1.5px 1.5px 0 0;
+      transform: rotate(45deg);
+    }
+    tbody tr { cursor: pointer; }
+    tbody tr:hover, tbody tr:focus-within { background: var(--control); }
+    .entry { background: none; color: var(--text); padding: 0; border: 0; font-weight: 550; min-height: 28px; }
+    .status { display: inline-flex; gap: 7px; align-items: center; }
+    .where { max-width: 16vw; overflow: hidden; text-overflow: ellipsis; }
+    #emptyLog { text-align: center; margin: 0; padding: 68px 0; }
+    dialog { color: var(--text); width: min(420px, 92%); padding: 24px; overflow-wrap: anywhere; }
+    dialog::backdrop { background: #0009; }
+    dialog button { padding: 0 8px; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: 14px 24px; margin: 18px 0 0; }
+    dt { color: var(--muted); }
+    dd { margin: 0; min-width: 0; }
+
+    @media (min-width: 960px) {
+      #test { padding-bottom: 28px; }
+      .scroll { min-height: 288px; }
+      #emptyLog { padding-top: 112px; }
+    }
+    @media (max-width: 1150px) {
+      .container { width: 95%; }
+      th, td { padding-inline: 7px; }
+      .where { max-width: 12vw; }
+      #melodyBtns button { padding-inline: 12px; gap: 9px; }
+    }
+    @media (max-width: 959px) {
+      .wrap, .charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .chart:first-child, #log, #test { grid-column: 1 / -1; grid-row: auto; }
+      #melodyBtns { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .where { max-width: 20vw; }
+      .volume { padding-right: 10px; margin-right: 0; }
+      .row { gap: 8px; }
+      .badge { margin: 0; }
+      .actions button { padding-inline: 9px; }
+    }
+    @media (min-width: 760px) and (max-width: 839px) {
+      .actions button .icon { display: none; }
+    }
+    @media (max-width: 759px) {
+      .container { width: calc(100% - 32px); }
+      header > .row { flex-direction: column; padding-block: 16px; gap: 16px; }
+      .brand, .actions { width: 100%; }
+      .badge { margin-left: auto; }
+      .volume { flex: 1; min-width: 0; }
+      #gainSlider { flex: 1; min-width: 40px; }
+      #melodyBtns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .scroll { max-height: 306px; }
+      table, tbody { display: block; }
+      thead { display: none; }
+      tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); min-height: 102px; padding: 12px var(--pad); border-top: 1px solid var(--line); gap: 6px; }
+      td, td:first-child, td:last-child, td:nth-child(n+5) { padding: 0; text-align: left; height: auto; border: 0; align-self: center; }
+      td:first-child { text-align: right; grid-column: 3; grid-row: 1; }
+      td:nth-child(2) { grid-column: 1; grid-row: 1; }
+      td:nth-child(3) { grid-column: 2; grid-row: 1; }
+      td:nth-child(n+4)::before { content: attr(data-label); margin-right: 6px; color: var(--muted); }
+      .where { max-width: none; grid-column: 1 / -1; }
+      td:last-child::after { right: 2px; }
+    }
+    @media (max-width: 659px) {
+      .charts { grid-template-columns: minmax(0, 1fr); }
+      .room-title { flex-wrap: wrap; margin-bottom: 14px; }
+      .room-title h2 { font-size: 21px; }
+      .value { margin: 6px 0 14px; }
+      .plot { height: 168px; }
+      .period { padding-left: 10px; margin-left: 2px; }
+    }
+    @media (max-width: 489px) {
+      .volume { border: 0; padding: 0; }
+      .actions .icon { display: none; }
+      .actions, #gainAutoBtn { font-size: 12px; }
+      .actions, .volume { gap: 6px; }
+      .room-title .muted { width: 100%; }
+      .period { margin-left: auto; border: 0; }
+      #notesInput { padding-inline: 7px; }
+      .sliders { gap: 10px; }
     }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <h1>conso-beep</h1>
-      <span id="connBadge" class="badge">Connecting</span>
-    </header>
-
-    <div id="offlineBanner" class="banner">Daemon disconnected.</div>
-
-    <div class="top-grid">
-      <section class="card">
-        <h2>Live Room Status</h2>
-        <div class="kv">
-          <span class="k">Mic</span>
-          <span><span id="micBadge" class="badge">Idle</span></span>
-          <span class="k">Mode</span>
-          <span id="micMode" class="v">-</span>
-          <span class="k">Ambient</span>
-          <div>
-            <span id="ambientDb" class="v">-</span>
-            <div class="meter-track"><div id="ambientMeter" class="meter-fill"></div></div>
-          </div>
-          <span class="k">Key Sig</span>
-          <span id="micKey" class="v">-</span>
-          <span class="k">Quiet Band</span>
-          <span id="quietHz" class="v">-</span>
-          <span class="k">Root / Gain</span>
-          <span id="rootGain" class="v">-</span>
+  <header>
+    <div class="container row between">
+      <div class="row brand">
+        <svg class="icon logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10v4m5-9v14m5-17v20m5-15v10m5-7v4"/></svg>
+        <h1>conso-beep</h1>
+        <span id="connBadge" class="badge" role="status">Connecting</span>
+      </div>
+      <div class="row actions">
+        <div class="row volume">
+          <svg class="icon muted" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6m3-9q6 6 0 12"/></svg>
+          <input id="gainSlider" aria-label="Volume" type="range" min="0.05" max="1" step="0.05" value="0.25">
+          <output id="gainVal" for="gainSlider">25%</output>
+          <button id="gainAutoBtn" title="Match volume to room loudness">Auto</button>
         </div>
-      </section>
-
-      <section class="card">
-        <h2>Quick Controls</h2>
-        <div class="controls-stack">
-          <div class="row">
-            <button id="muteBtn" type="button">Mute</button>
-            <button id="keepAliveBtn" type="button">Keep Alive</button>
-            <button id="stopBtn" class="danger" type="button">Stop Daemon</button>
-          </div>
-          <div class="row">
-            <span class="k">Gain</span>
-            <input id="gainSlider" type="range" min="0.05" max="1.00" step="0.05" value="0.25">
-            <span id="gainVal" class="v">Auto</span>
-            <button id="gainAutoBtn" type="button">Auto</button>
-          </div>
-          <div class="row">
-            <span class="k">Idle Exit</span>
-            <span id="idleReadout" class="v">-</span>
-          </div>
-          <div class="row">
-            <span class="k">Queue</span>
-            <span id="queueReadout" class="v">-</span>
-          </div>
-          <div class="row">
-            <span class="k">User</span>
-            <span id="inputReadout" class="v">-</span>
-          </div>
-        </div>
-      </section>
+        <button id="muteBtn">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5"/></svg>
+          <span id="muteLabel">Mute</span>
+        </button>
+        <button id="stopBtn">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+          Stop Daemon
+        </button>
+      </div>
     </div>
+    <div id="controlError" class="container bad" role="alert"></div>
+  </header>
 
-    <section class="card">
-      <div class="card-head" style="margin-bottom:10px;">
-        <h2 style="margin:0;">Play</h2>
-        <div class="row">
-          <select id="timbreSelect">
-            <option value="auto">Tone: Auto</option>
-            <option value="sine">Tone: Glassy Sine</option>
-            <option value="marimba">Tone: Woody Marimba</option>
-          </select>
-          <label class="check"><input id="useMicCheck" type="checkbox" checked> Match Room (--mic)</label>
+  <main class="container wrap">
+    <section id="roomCard" aria-labelledby="roomTitle">
+      <div class="room-title row between">
+        <h2 id="roomTitle">Room monitor</h2>
+        <div class="row muted">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg>
+          <span id="roomReadout">—</span>
+          <span class="row period">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            Last 5 minutes
+          </span>
         </div>
       </div>
-      <div class="controls-stack">
-        <div class="row">
-          <span class="k">Pan</span>
-          <input id="panSlider" type="range" min="-1" max="1" step="0.1" value="0">
-          <span id="panVal" class="v">0.0</span>
-          <span class="k">Muffle</span>
-          <input id="muffleSlider" type="range" min="0" max="1" step="0.1" value="0">
-          <span id="muffleVal" class="v">0.0</span>
-          <span class="k">Ticks</span>
-          <input id="ticksSlider" type="range" min="0" max="3" step="1" value="0">
-          <span id="ticksVal" class="v">0</span>
+      <div class="charts">
+        <div class="card chart">
+          <div class="row between">
+            <h3>Confidence</h3>
+            <label id="guides" class="row"><input type="checkbox" id="showGuides">Thresholds</label>
+          </div>
+          <div class="value">
+            <span id="keyConf">—</span><small class="dot">Key</small>
+            <span id="tempoConf">—</span><small class="dot tempo">Tempo</small>
+          </div>
+          <svg class="plot" id="chartConf" role="img" aria-label="Key and tempo confidence over five minutes"></svg>
+          <div id="guideKey" class="muted"></div>
         </div>
-        <div id="melodyBtns" class="row"></div>
-        <form id="customPlayForm" class="row">
-          <input id="notesInput" type="text" placeholder="0,0.9,72 4,1,72 7,1,99" value="0,0.9,72 4,1,72 7,1,99">
-          <button type="submit" class="primary">Play</button>
-        </form>
-        <div id="playStatus" class="play-status"></div>
+        <div class="card chart">
+          <div class="row between"><h3>Loudness</h3></div>
+          <div class="value"><span id="level">—</span><small>dB</small></div>
+          <svg class="plot" id="chartDb" role="img" aria-label="Loudness in decibels over five minutes"></svg>
+        </div>
+        <div class="card chart">
+          <div class="row between"><h3>Tempo</h3></div>
+          <div class="value"><span id="tempo">—</span><small>BPM</small></div>
+          <svg class="plot" id="chartBpm" role="img" aria-label="Tempo in beats per minute over five minutes"></svg>
+        </div>
+      </div>
+      <div id="chartTip" hidden></div>
+    </section>
+
+    <section class="card" id="test">
+      <div class="row panel-title">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V5l12-2v12M9 9l12-2"/><ellipse cx="6" cy="17.5" rx="3" ry="2.5"/><ellipse cx="18" cy="15.5" rx="3" ry="2.5"/></svg>
+        <h2>Test melodies</h2>
+      </div>
+      <div id="melodyBtns"></div>
+      <div id="playStatus" class="muted" role="status"></div>
+      <details>
+        <summary class="row between">
+          More options
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+        <div class="options">
+          <label>Timbre
+            <select id="timbreSelect">
+              <option value="auto">Auto</option>
+              <option value="sine">Glassy Sine</option>
+              <option value="marimba">Woody Marimba</option>
+            </select>
+          </label>
+          <label class="row check"><input id="useMicCheck" type="checkbox" checked> Match room</label>
+          <div class="sliders">
+            <div>
+              <div class="row between"><label for="panSlider">Pan</label><output id="panVal" for="panSlider">0.0</output></div>
+              <input id="panSlider" type="range" min="-1" max="1" step="0.1" value="0">
+            </div>
+            <div>
+              <div class="row between"><label for="muffleSlider">Muffle</label><output id="muffleVal" for="muffleSlider">0.0</output></div>
+              <input id="muffleSlider" type="range" min="0" max="1" step="0.1" value="0">
+            </div>
+            <div>
+              <div class="row between"><label for="ticksSlider">Ticks</label><output id="ticksVal" for="ticksSlider">0</output></div>
+              <input id="ticksSlider" type="range" min="0" max="3" step="1" value="0">
+            </div>
+          </div>
+          <form id="customPlayForm">
+            <label for="notesInput">Custom notes</label>
+            <div class="row">
+              <input id="notesInput" type="text" value="0,0.9,1/8 4,1,1/8 7,1,1/6" title="semitones,vol,beats" spellcheck="false" required>
+              <button type="submit">Play</button>
+            </div>
+          </form>
+        </div>
+      </details>
+    </section>
+
+    <section id="log" class="card">
+      <div class="row panel-title">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v5h5M3 9a9 9 0 1 1 0 6m9-8v5l3 2"/></svg>
+        <h2>Beep log</h2>
+        <span id="logCount">0</span>
+      </div>
+      <div class="scroll">
+        <table aria-label="Last 20 beeps">
+          <thead>
+            <tr><th>When</th><th>Beep</th><th>Status</th><th>Where</th><th>Pan</th><th>Muffle</th><th>Ticks</th></tr>
+          </thead>
+          <tbody id="logBody"></tbody>
+        </table>
+        <p id="emptyLog" class="muted">No beeps yet.</p>
       </div>
     </section>
-  </div>
+  </main>
 
+  <dialog id="detail" aria-labelledby="detailTitle">
+    <div class="row between">
+      <h2 id="detailTitle">Beep details</h2>
+      <form method="dialog"><button aria-label="Close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button></form>
+    </div>
+    <dl>
+      <dt>Beep</dt><dd id="detailBeep"></dd>
+      <dt>Status</dt><dd id="detailStatus"></dd>
+      <dt>Where</dt><dd id="detailWhere"></dd>
+      <dt>Sound</dt><dd id="detailSound"></dd>
+      <dt>Room</dt><dd id="detailRoom"></dd>
+      <dt>You</dt><dd id="detailYou"></dd>
+    </dl>
+  </dialog>
   <script>
     const TOKEN = "{{TOKEN}}";
-    let currentControls = { muted: false, keep_alive: false, gain_override: null };
+    const STATUS_CLASS = { played: "ok", waiting: "warn", typing: "warn", playing: "ok", error: "bad" };
+    const LOG_HEADERS = [...document.querySelectorAll("thead th")].map((th) => th.textContent);
+    let editingGain = false;
+    let currentControls = { muted: false, gain_override: null };
     let renderedMelodies = "";
-    let melodyNotes = {};
+
+    const $ = (id) => document.getElementById(id);
+    const fixed = (v, digits) => (v == null ? "—" : Number(v).toFixed(digits));
 
     async function postJson(path, body) {
       const res = await fetch(path, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Conso-Token": TOKEN
-        },
+        headers: { "Content-Type": "application/json", "X-Conso-Token": TOKEN },
         body: JSON.stringify(body)
       });
       const data = await res.json().catch(() => ({}));
@@ -221,151 +439,359 @@
     }
 
     async function triggerPlay(payload, label) {
-      const status = document.getElementById("playStatus");
-      status.className = "play-status";
       try {
         const res = await postJson("/api/play", {
           ...payload,
-          use_mic: document.getElementById("useMicCheck").checked,
-          timbre: document.getElementById("timbreSelect").value,
-          pan: Number(document.getElementById("panSlider").value),
-          muffle: Number(document.getElementById("muffleSlider").value),
-          ticks: Number(document.getElementById("ticksSlider").value)
+          use_mic: $("useMicCheck").checked,
+          timbre: $("timbreSelect").value,
+          pan: Number($("panSlider").value),
+          muffle: Number($("muffleSlider").value),
+          ticks: Number($("ticksSlider").value)
         });
-        status.textContent = res.muted ? "Muted (unmute to hear audio)." : "Played " + label + ".";
+        $("playStatus").textContent = res.muted ? "Muted." : "Played " + label + ".";
       } catch (err) {
-        status.className = "play-status bad";
-        status.textContent = "Play error: " + err.message;
+        $("playStatus").textContent = "Play error: " + err.message;
       }
     }
 
-    function renderMelodies(melodies, notesMap) {
-      melodyNotes = notesMap || {};
-      const key = (melodies || []).join(",");
+    function renderMelodies(melodies, notes) {
+      const key = melodies.join(",");
       if (key === renderedMelodies) return;
       renderedMelodies = key;
-      const box = document.getElementById("melodyBtns");
-      box.textContent = "";
-      for (const name of melodies || []) {
+      $("melodyBtns").textContent = "";
+      for (const name of melodies) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.textContent = name;
-        btn.onclick = () => {
-          if (melodyNotes[name]) {
-            document.getElementById("notesInput").value = melodyNotes[name];
-          }
-          triggerPlay({ melody: name }, name);
-        };
-        box.appendChild(btn);
+        btn.title = notes?.[name] || name;
+        btn.onclick = () => triggerPlay({ melody: name }, name);
+        $("melodyBtns").appendChild(btn);
       }
     }
 
-    function renderMic(mic) {
-      const badge = document.getElementById("micBadge");
-      badge.textContent = mic.active ? "Active" : "Idle";
-      badge.className = mic.active ? "badge ok" : "badge";
-      document.getElementById("micMode").textContent = mic.mode || "-";
-      const dbText = mic.ambient_db == null ? "-" : mic.ambient_db.toFixed(1) + " dBFS";
-      document.getElementById("ambientDb").textContent = dbText;
-      const pct = mic.ambient_db == null ? 0 : Math.max(0, Math.min(100, ((mic.ambient_db + 65) / 50) * 100));
-      document.getElementById("ambientMeter").style.width = pct.toFixed(1) + "%";
-      const keyText = mic.key ? mic.key + " (" + Number(mic.key_confidence || 0).toFixed(2) + ")" : "-";
-      document.getElementById("micKey").textContent = keyText;
-      document.getElementById("quietHz").textContent = mic.quiet_hz == null ? "-" : mic.quiet_hz.toFixed(1) + " Hz";
-      const rootText = mic.root_hz == null ? "-" : mic.root_hz.toFixed(2) + " Hz";
-      const gainText = mic.gain == null ? "-" : Number(mic.gain).toFixed(2);
-      document.getElementById("rootGain").textContent = rootText + " / " + gainText;
+    const percent = (v) => v == null ? "—" : Math.round(v * 100) + "%";
+    const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+    function fillSlider(input) {
+      input.style.setProperty("--fill", percent((input.value - input.min) / (input.max - input.min)));
     }
 
-    function renderControls(ctrl) {
+    for (const input of document.querySelectorAll('input[type="range"]')) {
+      fillSlider(input);
+      input.addEventListener("input", () => fillSlider(input));
+    }
+
+    function renderControls(ctrl, mic) {
       currentControls = ctrl;
-      const muteBtn = document.getElementById("muteBtn");
-      muteBtn.textContent = ctrl.muted ? "Muted" : "Mute";
-      muteBtn.className = ctrl.muted ? "active" : "";
-
-      const keepBtn = document.getElementById("keepAliveBtn");
-      keepBtn.textContent = ctrl.keep_alive ? "Keep Alive: On" : "Keep Alive: Off";
-      keepBtn.className = ctrl.keep_alive ? "active" : "";
-
-      const slider = document.getElementById("gainSlider");
-      const gainVal = document.getElementById("gainVal");
-      if (ctrl.gain_override == null) {
-        gainVal.textContent = "Auto";
-      } else {
-        slider.value = String(ctrl.gain_override);
-        gainVal.textContent = Number(ctrl.gain_override).toFixed(2);
+      $("muteLabel").textContent = ctrl.muted ? "Unmute" : "Mute";
+      $("muteBtn").setAttribute("aria-pressed", ctrl.muted);
+      $("gainAutoBtn").setAttribute("aria-pressed", ctrl.gain_override == null);
+      if (!editingGain) {
+        const gain = ctrl.gain_override ?? mic.gain ?? 0.25;
+        $("gainSlider").value = gain;
+        fillSlider($("gainSlider"));
+        $("gainVal").textContent = percent(gain);
       }
+      $("roomReadout").textContent = mic.active
+        ? [capitalize(mic.mode || "listening"), mic.key].filter(Boolean).join(" · ") : "Mic off";
+      $("keyConf").textContent = percent(mic.key_confidence);
+      $("tempoConf").textContent = percent(mic.bpm_confidence);
+      $("level").textContent = fixed(mic.ambient_db, 1);
+      $("tempo").textContent = fixed(mic.bpm, 0);
+    }
 
-      const idle = document.getElementById("idleReadout");
-      if (ctrl.keep_alive) {
-        idle.textContent = "Pinned";
+    function statusText(row) {
+      if (row.status === "waiting") return "Plays in " + fixed(row.starts_in_s, 1) + "s";
+      if (row.status === "typing") return "Waiting for typing pause";
+      if (row.status === "played") return "Played after " + fixed(row.waited_s, 1) + "s";
+      return capitalize(row.status);
+    }
+
+    function showDetail(row) {
+      $("detailBeep").textContent = row.melody + " · " + fixed(row.ago_s, 0) + "s ago";
+      $("detailStatus").textContent = statusText(row);
+      $("detailWhere").textContent = [row.session, row.folder, row.pid && "PID " + row.pid].filter(Boolean).join(" · ") || "—";
+      $("detailSound").textContent = row.root_hz == null ? "—" :
+        [fixed(row.root_hz, 0) + " Hz", "gain " + fixed(row.gain, 2), row.tone].join(" · ");
+      $("detailRoom").textContent = row.room_db == null ? "—" : [
+        fixed(row.room_db, 1) + " dB",
+        row.key && row.key + " (" + percent(row.key_confidence) + ")",
+        row.bpm == null ? null : row.bpm + " BPM"
+      ].filter(Boolean).join(" · ");
+      $("detailYou").textContent = row.user_idle_s == null ? "—" : "Idle " + fixed(row.user_idle_s, 0) + "s";
+      $("detail").showModal();
+    }
+
+    function ago(seconds) {
+      if (seconds < 60) return Math.floor(seconds) + "s ago";
+      if (seconds < 3600) return Math.floor(seconds / 60) + "m ago";
+      return Math.floor(seconds / 3600) + "h ago";
+    }
+
+    function createLogRow(body) {
+      const tr = body.insertRow();
+      for (const label of LOG_HEADERS) tr.insertCell().dataset.label = label;
+      const btn = document.createElement("button");
+      btn.className = "entry";
+      btn.setAttribute("aria-haspopup", "dialog");
+      tr.cells[1].append(btn);
+      tr.cells[2].append(document.createElement("span"));
+      tr.cells[3].className = "where";
+      return tr;
+    }
+
+    function renderLog(rows) {
+      const body = $("logBody");
+      $("logCount").textContent = rows.length;
+      $("emptyLog").hidden = rows.length > 0;
+      while (body.rows.length > rows.length) body.deleteRow(-1);
+      rows.forEach((row, i) => {
+        const tr = body.rows[i] || createLogRow(body);
+        const [when, beep, status, where, pan, muffle, ticks] = tr.cells;
+        tr.onclick = () => showDetail(row);
+        when.textContent = ago(row.ago_s);
+        beep.firstChild.textContent = row.melody;
+        status.firstChild.className = "status " + (STATUS_CLASS[row.status] || "muted");
+        status.firstChild.textContent = capitalize(row.status);
+        status.title = statusText(row);
+        where.textContent = row.session || row.folder || "—";
+        where.title = [row.session, row.folder, row.pid && "PID " + row.pid].filter(Boolean).join(", ");
+        pan.textContent = fixed(row.pan, 2);
+        muffle.textContent = fixed(row.muffle, 2);
+        ticks.textContent = row.ticks ?? "—";
+      });
+    }
+
+    const HISTORY_MS = 5 * 60 * 1000;
+    const LEFT = 39, RIGHT = 15, TOP = 10, BOTTOM = 28;
+    const samples = [];
+    const panels = [
+      { id: "chartConf", series: [["keyConf", "var(--accent)"], ["bpmConf", "var(--tempo)"]] },
+      { id: "chartDb", series: [["db", "var(--accent)"]] },
+      { id: "chartBpm", series: [["bpm", "var(--tempo)"]] }
+    ];
+    let thresholds = null;
+    let hover = null;
+
+    function recordHistory(mic, th) {
+      thresholds = th;
+      samples.push({
+        t: Date.now(), db: mic.ambient_db, key: mic.key, keyConf: mic.key_confidence,
+        bpm: mic.bpm, bpmConf: mic.bpm_confidence, mode: mic.mode, active: mic.active
+      });
+    }
+
+    function scale(field) {
+      if (field === "keyConf") return [0, 0.25];
+      const values = samples.map(r => r[field]).filter(v => v != null);
+      if (!values.length) return field === "db" ? [-80, 20] : [60, 30];
+      const min = Math.min(...values), max = Math.max(...values);
+      const span = Math.max(max - min, field === "db" ? 6 : 16);
+      const mid = (min + max) / 2;
+      for (const step of [2, 5, 10, 15, 20, 25, 30, 40, 50, 100]) {
+        const low = Math.round(mid / step - 2) * step;
+        if (low <= mid - span / 2 && low + 4 * step >= mid + span / 2) return [low, step];
+      }
+      return [Math.floor(min), Math.ceil(span / 4)];
+    }
+
+    function guidesSvg(x, y, width, height) {
+      const out = [];
+      let start = null;
+      for (const r of samples) {
+        if (r.mode === "music") start ??= r.t;
+        if (start != null && (r.mode !== "music" || r === samples.at(-1))) {
+          out.push(`<rect x="${x(start)}" y="${TOP}" width="${x(r.t)-x(start)}" height="${height}" fill="white" opacity=".05"/>`);
+          start = null;
+        }
+      }
+      for (const [v, color] of [[thresholds.music_on, "accent"], [thresholds.music_off, "accent"], [thresholds.tempo, "tempo"]]) {
+        out.push(`<path d="M${LEFT} ${y(v)}h${width}" stroke="var(--${color})" stroke-dasharray="5 4" opacity=".65"/>`);
+      }
+      return out.join("");
+    }
+
+    function marker(x, y, color) {
+      return `<circle cx="${x}" cy="${y}" r="4" fill="${color}" stroke="var(--card)" stroke-width="1.5"/>`;
+    }
+
+    function seriesSvg(field, color, x, y, bottom, shade) {
+      const out = [];
+      let line = "", start, last;
+      function finish() {
+        if (!line) return;
+        if (shade) {
+          out.push(`<path d="${line}V${bottom}H${start}Z" fill="url(#fill-${field})"/>`);
+        }
+        out.push(`<path d="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
+        line = "";
+      }
+      if (shade) {
+        out.push(`<defs><linearGradient id="fill-${field}" x2="0" y2="1">
+          <stop stop-color="${color}" stop-opacity=".2"/><stop offset="1" stop-color="${color}" stop-opacity="0"/>
+        </linearGradient></defs>`);
+      }
+      for (const r of samples) {
+        if (r[field] == null || (last && r.t - last.t > 2500)) finish();
+        if (r[field] == null) continue;
+        const px = x(r.t).toFixed(1);
+        if (!line) start = px;
+        line += (line ? "L" : "M") + px + "," + y(r[field]).toFixed(1);
+        last = r;
+      }
+      finish();
+      const point = samples.at(-1);
+      if (point?.[field] != null) {
+        out.push(marker(x(point.t), y(point[field]), color));
+      }
+      return out.join("");
+    }
+
+    function drawPanel(panel, now) {
+      const svg = $(panel.id);
+      const width = svg.clientWidth - LEFT - RIGHT;
+      const height = svg.clientHeight - TOP - BOTTOM;
+      const confidence = panel.id === "chartConf";
+      const [low, step] = scale(panel.series[0][0]);
+      const x = t => LEFT + (1 - (now - t) / HISTORY_MS) * width;
+      const y = v => TOP + (1 - (v - low) / (4 * step)) * height;
+      const out = [];
+      for (let i = 0; i <= 4; i++) {
+        const v = low + i * step;
+        out.push(`<path d="M${LEFT} ${y(v)}h${width}" stroke="var(--line)"/>`);
+        out.push(`<text class="ax" x="${LEFT - 8}" y="${y(v) + 4}" text-anchor="end">${confidence ? percent(v) : v}</text>`);
+      }
+      for (let m = 0; m <= 5; m++) {
+        const px = x(now - m * 60000);
+        out.push(`<path d="M${px} ${TOP}v${height}" stroke="var(--line)" stroke-dasharray="3 4"/>`);
+        out.push(`<text class="ax" x="${px}" y="${TOP + height + 22}" text-anchor="middle">${m ? "−" + m + "m" : "Now"}</text>`);
+      }
+      if (confidence && thresholds && $("showGuides").checked) out.push(guidesSvg(x, y, width, height));
+      for (const [field, color] of panel.series) {
+        out.push(seriesSvg(field, color, x, y, TOP + height, !confidence));
+      }
+      if (!samples.some(r => panel.series.some(([field]) => r[field] != null))) {
+        const message = !samples.at(-1)?.active ? "Mic off" : panel.id === "chartBpm" ? "No tempo detected" : "Waiting for audio";
+        out.push(`<text class="ax" x="${LEFT + width / 2}" y="${TOP + height * .375 + 4}" text-anchor="middle">${message}</text>`);
+      }
+      svg.innerHTML = out.join("") + "<g></g>";
+      const cursor = svg.lastElementChild;
+      panel.mark = (point) => {
+        if (!point) { cursor.replaceChildren(); return; }
+        const px = x(point.t);
+        let marks = `<path d="M${px} ${TOP}v${height}" stroke="var(--muted)"/>`;
+        for (const [field, color] of panel.series) {
+          if (point[field] != null) marks += marker(px, y(point[field]), color);
+        }
+        cursor.innerHTML = marks;
+      };
+      if (hover) panel.mark(hover);
+    }
+
+    function renderCharts() {
+      const now = Date.now();
+      while (samples.length && samples[0].t < now - HISTORY_MS) samples.shift();
+      if (hover && now - hover.t > HISTORY_MS) clearHover();
+      for (const panel of panels) drawPanel(panel, now);
+      if (hover) updateTooltip();
+      $("guideKey").textContent = $("showGuides").checked && thresholds
+        ? `Music on ${percent(thresholds.music_on)}, off ${percent(thresholds.music_off)} · Tempo used at ${percent(thresholds.tempo)} · Shading shows music mode` : "";
+    }
+
+    function clearHover() {
+      hover = null;
+      $("chartTip").hidden = true;
+      for (const panel of panels) panel.mark?.(null);
+    }
+
+    function updateTooltip() {
+      $("chartTip").textContent = [
+        Math.round((Date.now() - hover.t) / 1000) + "s ago · " + hover.mode,
+        "Key  " + (hover.key || "—") + " (" + percent(hover.keyConf) + ")",
+        "Tempo  " + fixed(hover.bpm, 0) + " BPM (" + percent(hover.bpmConf) + ")",
+        "Loudness  " + fixed(hover.db, 1) + " dB"
+      ].join("\n");
+    }
+
+    function inspectChart(e) {
+      const box = e.currentTarget.getBoundingClientRect();
+      const fraction = (e.clientX - box.left - LEFT) / (box.width - LEFT - RIGHT);
+      const t = Date.now() - (1 - fraction) * HISTORY_MS;
+      const nearest = samples.reduce((best, r) => !best || Math.abs(r.t - t) < Math.abs(best.t - t) ? r : best, null);
+      if (!nearest?.active || Math.abs(nearest.t - t) > 5000) {
+        clearHover();
       } else {
-        const m = Math.floor(ctrl.idle_remaining_s / 60);
-        const s = ctrl.idle_remaining_s % 60;
-        idle.textContent = m + "m " + String(s).padStart(2, "0") + "s";
+        hover = nearest;
+        for (const panel of panels) panel.mark(hover);
+        const tip = $("chartTip");
+        updateTooltip();
+        tip.hidden = false;
+        const card = $("roomCard").getBoundingClientRect();
+        const left = e.clientX - card.left;
+        const top = e.clientY - card.top;
+        tip.style.left = Math.min(left + 14, card.width - tip.offsetWidth) + "px";
+        tip.style.top = (e.clientY > tip.offsetHeight + 12 ? top - tip.offsetHeight - 12 : top + 12) + "px";
       }
     }
 
-    function renderActivity(queueLen, input) {
-      document.getElementById("queueReadout").textContent = queueLen;
-      document.getElementById("inputReadout").textContent = input.idle == null
-        ? "Unknown"
-        : (input.idle ? "Idle" : "Active") + " (" + input.idle_s.toFixed(1) + "s)";
+    for (const panel of panels) {
+      const svg = $(panel.id);
+      svg.onpointermove = svg.onpointerdown = inspectChart;
+      svg.onpointerleave = clearHover;
     }
+    $("showGuides").onchange = renderCharts;
+    new ResizeObserver(renderCharts).observe($("roomCard"));
 
     async function refresh() {
-      const conn = document.getElementById("connBadge");
-      const banner = document.getElementById("offlineBanner");
+      const conn = $("connBadge");
       try {
         const res = await fetch("/api/status", { cache: "no-store" });
         if (!res.ok) throw new Error(String(res.status));
         const data = await res.json();
-        conn.textContent = "Connected";
+        if (conn.textContent !== "Connected") conn.textContent = "Connected";
         conn.className = "badge ok";
-        banner.style.display = "none";
-        renderMelodies(data.melodies, data.melody_notes);
-        renderMic(data.mic);
-        renderControls(data.controls);
-        renderActivity(data.queue, data.input);
+        renderMelodies(data.melodies || [], data.melody_notes);
+        renderControls(data.controls, data.mic);
+        recordHistory(data.mic, data.thresholds);
+        renderLog(data.log || []);
       } catch (_err) {
-        conn.textContent = "Disconnected";
+        if (conn.textContent !== "Disconnected") conn.textContent = "Disconnected";
         conn.className = "badge bad";
-        banner.style.display = "block";
       }
+      renderCharts();
+    }
+
+    async function control(body, path = "/api/controls") {
+      $("controlError").textContent = "";
+      try {
+        await postJson(path, body);
+      } catch (err) {
+        $("controlError").textContent = "Control error: " + err.message;
+      }
+      await refresh();
     }
 
     for (const [id, digits] of [["pan", 1], ["muffle", 1], ["ticks", 0]]) {
-      document.getElementById(id + "Slider").oninput = (e) => {
-        document.getElementById(id + "Val").textContent = Number(e.target.value).toFixed(digits);
-      };
+      $(id + "Slider").oninput = (e) => { $(id + "Val").textContent = fixed(e.target.value, digits); };
     }
-    document.getElementById("customPlayForm").onsubmit = (e) => {
+    $("customPlayForm").onsubmit = (e) => {
       e.preventDefault();
-      triggerPlay({ notes: document.getElementById("notesInput").value }, "custom notes");
+      triggerPlay({ notes: $("notesInput").value }, "custom notes");
     };
-    document.getElementById("muteBtn").onclick = async () => {
-      await postJson("/api/controls", { muted: !currentControls.muted });
-      refresh();
+    $("muteBtn").onclick = () => control({ muted: !currentControls.muted });
+    $("gainSlider").oninput = (e) => {
+      editingGain = true;
+      $("gainVal").textContent = percent(e.target.value);
     };
-    document.getElementById("keepAliveBtn").onclick = async () => {
-      await postJson("/api/controls", { keep_alive: !currentControls.keep_alive });
-      refresh();
+    $("gainSlider").onchange = async (e) => {
+      await control({ gain_override: Number(e.target.value) });
+      editingGain = false;
     };
-    document.getElementById("gainSlider").onchange = async (e) => {
-      await postJson("/api/controls", { gain_override: Number(e.target.value) });
-      refresh();
-    };
-    document.getElementById("gainAutoBtn").onclick = async () => {
-      await postJson("/api/controls", { gain_override: null });
-      refresh();
-    };
-    document.getElementById("stopBtn").onclick = async () => {
-      await postJson("/api/stop", {});
-      refresh();
-    };
+    $("gainAutoBtn").onclick = () => control({ gain_override: null });
+    $("stopBtn").onclick = () => control({}, "/api/stop");
 
     refresh();
-    setInterval(refresh, 1000);
+    setInterval(refresh, 500);
   </script>
 </body>
 </html>

@@ -12,6 +12,7 @@ from .room import (
     analyze_mic,
     compute_chroma,
     detect_quiet_freq,
+    detect_tempo,
     key_root_hz,
     key_signature_candidates,
     pick_from_key,
@@ -20,7 +21,8 @@ from .room import (
 from .synth import SAMPLE_RATE, fold_root
 
 KEY_WINDOW_S = 15.0
-MUSIC_EXIT_THRESHOLD = 0.22
+MUSIC_EXIT_THRESHOLD = 0.25
+TEMPO_CONFIDENCE_THRESHOLD = 0.2
 KEY_SWITCH_MARGIN = 0.06
 DAEMON_MIN_MIC_S = 0.5
 DAEMON_COLD_WAIT_S = 0.6
@@ -193,8 +195,19 @@ class MicRing:
         key_buf = self._slice_tail(max(seconds, KEY_WINDOW_S))
         mode, pc, conf = self._analyze_key_state(key_buf if key_buf is not None else short_buf)
         level_db, gain = ambient_level(short_buf)
-        root_hz, timbre, what = pick_from_key(flag, short_buf, SAMPLE_RATE, default_root, mode, pc, conf)
+        root_hz, timbre, what = pick_from_key(flag, default_root, mode, pc, conf)
         return root_hz, gain, timbre, f"{what}, ambient {level_db:.0f} dBFS"
+
+    def _tempo(self):
+        buf = self._slice_tail(KEY_WINDOW_S)
+        return (None, 0.0) if buf is None else detect_tempo(buf, SAMPLE_RATE)
+
+    def room_beat_ms(self):
+        with self._state_lock:
+            if self._mode != "music":
+                return None
+        bpm, conf = self._tempo()
+        return 60000 / bpm if bpm and conf >= TEMPO_CONFIDENCE_THRESHOLD else None
 
     def resolve_for_args(self, args, gain_override=None, timbre_override=None):
         return resolve_mic(args, self.recent, gain_override, timbre_override, self._analyze)
@@ -208,6 +221,8 @@ class MicRing:
                     "ambient_db": None,
                     "key": None,
                     "key_confidence": None,
+                    "bpm": None,
+                    "bpm_confidence": None,
                     "quiet_hz": None,
                     "root_hz": None,
                     "gain": DEFAULT_GAIN,
@@ -223,6 +238,8 @@ class MicRing:
                 "ambient_db": None,
                 "key": None,
                 "key_confidence": None,
+                "bpm": None,
+                "bpm_confidence": None,
                 "quiet_hz": None,
                 "root_hz": DEFAULT_ROOT_HZ,
                 "gain": DEFAULT_GAIN,
@@ -238,13 +255,16 @@ class MicRing:
         else:
             key_str = KEY_SIGNATURES[pc]
             key_conf = round(float(conf), 3)
-            raw_root = key_root_hz(pc) if mode == "music" else quiet_hz
+            raw_root = key_root_hz(pc) if mode == "music" else DEFAULT_ROOT_HZ
 
+        bpm, bpm_conf = self._tempo()
         snapshot = {
             "active": True,
             "ambient_db": round(float(level_db), 1),
             "key": key_str,
             "key_confidence": key_conf,
+            "bpm": None if bpm is None else round(bpm),
+            "bpm_confidence": round(bpm_conf, 3),
             "quiet_hz": round(float(quiet_hz), 1),
             "root_hz": round(float(fold_root(raw_root)), 2),
             "gain": round(float(gain), 3),

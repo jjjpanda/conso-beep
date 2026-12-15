@@ -11,13 +11,15 @@ AMBIENT_DB = (-55.0, -25.0)
 AMBIENT_GAIN = (0.25, 1.0)
 AMBIENT_FRAME_S = 0.05
 AMBIENT_PERCENTILE = 50
-MUSIC_CONFIDENCE_THRESHOLD = 0.35
+MUSIC_CONFIDENCE_THRESHOLD = 0.4
 CHROMA_FMIN, CHROMA_FMAX = 130.0, 2100.0
 CHROMA_FFT = 8192
 CHROMA_HOP = 4096
 TONAL_SMOOTH_HZ = 150.0
 TONAL_NOISE_GATE = 1.2
 QUIET_SMOOTH_HZ = 30.0
+TEMPO_FRAME = 1024
+TEMPO_BPM_RANGE = (70.0, 180.0)
 
 KEY_SIGNATURES = [
     "C / Am",
@@ -119,6 +121,26 @@ def format_key_candidates(candidates, n=3):
     return ", ".join(f"{KEY_SIGNATURES[t]} ({c:.2f})" for t, c in candidates[:n])
 
 
+def detect_tempo(buffer, sample_rate):
+    n = len(buffer) // TEMPO_FRAME
+    rate = sample_rate / TEMPO_FRAME
+    min_lag, max_lag = (int(60 * rate / bpm) for bpm in reversed(TEMPO_BPM_RANGE))
+    if n < 2 * max_lag + 2:
+        return None, 0.0
+    frames = buffer[: n * TEMPO_FRAME].reshape(n, TEMPO_FRAME) * np.hanning(TEMPO_FRAME)
+    flux = np.maximum(np.diff(np.log1p(np.abs(np.fft.rfft(frames, axis=1))), axis=0), 0.0).sum(axis=1)
+    flux -= flux.mean()
+    acf = np.fft.irfft(np.abs(np.fft.rfft(flux, 2 * len(flux))) ** 2)[: len(flux)]
+    if acf[0] <= 1e-12:
+        return None, 0.0
+    acf /= acf[0]
+    lag = min_lag + int(np.argmax(acf[min_lag : max_lag + 1]))
+    a, b, c = acf[lag - 1], acf[lag], acf[lag + 1]
+    bend = 2 * b - a - c
+    exact = lag + (0.5 * (c - a) / bend if bend > 0 else 0.0)
+    return float(60 * rate / exact), max(0.0, float(b))
+
+
 def key_root_hz(pc):
     return 440.0 * 2 ** ((pc - 9) / 12)
 
@@ -183,17 +205,13 @@ def detect_quiet_freq(
     return float(band_freqs[np.argmin(score)])
 
 
-def pick_from_key(flag, buffer, sample_rate, default, mode, pc, conf):
+def pick_from_key(flag, default, mode, pc, conf):
     if pc is None:
         return default, DEFAULT_TIMBRE, "silence"
     if flag == "--auto-key" or mode == "music":
         label = "detected key=" if flag == "--auto-key" else "music: "
         return key_root_hz(pc), "sine", f"{label}{KEY_SIGNATURES[pc]} (confidence {conf:.2f})"
-    return (
-        detect_quiet_freq(buffer, sample_rate, default=default),
-        "marimba",
-        f"talking: no clear key signature (confidence {conf:.2f}), using quietest region",
-    )
+    return default, "marimba", f"talking: no clear key signature (confidence {conf:.2f}), using default root"
 
 
 def classify_mic(buffer, sample_rate, default=DEFAULT_ROOT_HZ):
@@ -202,7 +220,7 @@ def classify_mic(buffer, sample_rate, default=DEFAULT_ROOT_HZ):
         return default, DEFAULT_TIMBRE, "silence"
     pc, conf = key
     mode = "music" if conf >= MUSIC_CONFIDENCE_THRESHOLD else "talking"
-    return pick_from_key("--mic", buffer, sample_rate, default, mode, pc, conf)
+    return pick_from_key("--mic", default, mode, pc, conf)
 
 
 MIC_ANALYZERS = {"--auto-key": detect_key, "--avoid-speech": detect_quiet_region, "--mic": classify_mic}

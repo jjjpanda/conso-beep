@@ -16,6 +16,14 @@ function owns(context, sessionID) {
   return context.ui.tabs.list().some((tab) => tab.sessionID === rootID)
 }
 
+const QUIET_TOOL_ERRORS = ["permission.rejected", "aborted"]
+
+function formSession(context, sessionID) {
+  if (sessionID !== "global") return sessionID
+  const route = context.ui.router.current()
+  return route.type === "session" ? context.data.session.root(route.sessionID) : sessionID
+}
+
 function cwdOf(context, event) {
   return (
     event.location?.directory ||
@@ -34,6 +42,7 @@ function runBeep(session, args, cwd) {
 export default Plugin.define({
   id: "conso-beep",
   setup(context) {
+    const formSessions = new Map()
     const run = (event, sessionID, args) =>
       runBeep(context.data.session.root(sessionID), args, cwdOf(context, event))
     const beep = (melody, event, sessionID = event.data.sessionID) =>
@@ -57,8 +66,10 @@ export default Plugin.define({
         }
       }),
       context.data.on("form.created", (event) => {
-        if (owns(context, event.data.form.sessionID)) {
-          beep("question", event, event.data.form.sessionID)
+        const sessionID = formSession(context, event.data.form.sessionID)
+        formSessions.set(event.data.form.id, sessionID)
+        if (owns(context, sessionID)) {
+          beep("question", event, sessionID)
         }
       }),
       context.data.on("session.inbox.enqueued", (event) => {
@@ -66,6 +77,29 @@ export default Plugin.define({
           run(event, event.data.sessionID, ["--clear"])
         }
       }),
+      context.data.on("session.tool.failed", (event) => {
+        if (!QUIET_TOOL_ERRORS.includes(event.data.error.type) && owns(context, event.data.sessionID)) {
+          beep("tool-fail", event)
+        }
+      }),
+      context.data.on("session.execution.interrupted", (event) => {
+        if (event.data.reason !== "shutdown" && owns(context, event.data.sessionID)) {
+          run(event, event.data.sessionID, ["--clear"])
+        }
+      }),
+      ...[
+        ["permission.replied", "permission"],
+        ["form.replied", "question"],
+        ["form.cancelled", "question"],
+      ].map(([type, melody]) =>
+        context.data.on(type, (event) => {
+          const sessionID = event.data.sessionID === "global" ? formSessions.get(event.data.id) : event.data.sessionID
+          formSessions.delete(event.data.id)
+          if (sessionID && owns(context, sessionID)) {
+            run(event, sessionID, ["--clear", "--melody", melody])
+          }
+        }),
+      ),
     ]
     return () => {
       for (const stop of unsubs) stop()

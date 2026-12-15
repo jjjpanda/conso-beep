@@ -3,6 +3,7 @@ import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 
 from .constants import MAX_RECORD_SECONDS, MAX_TICKS, TIMBRES
@@ -11,20 +12,20 @@ DEFAULT_AUTO_KEY_SECONDS = 2.0
 DEFAULT_AVOID_SPEECH_SECONDS = 1.5
 DEFAULT_MIC_SECONDS = 2.0
 MAX_INPUT_ROOT_HZ = 20000.0
-NOTE_LIMITS = ((-48.0, 48.0, "semitones"), (0.0, 1.0, "vol"), (0.0, 10000.0, "ms"))
+NOTE_LIMITS = ((-48.0, 48.0, "semitones"), (0.0, 1.0, "vol"), (0.0, 16.0, "beats"))
 
 NOTE_LETTER_SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 NOTE_NAME_RE = re.compile(r"^([A-Ga-g])([#b]?)(-?\d+)$")
 
 MELODIES: dict[str, tuple[str, ...]] = {
-    "done": ("0,0.9,99",),
-    "fail": ("0,0.9,84", "-3,0.95,84", "-7,1,185"),
-    "tool-fail": ("5,0.7,90", "-1,0.7,220"),
-    "permission": ("0,0.8,79", "7,0.9,89", "4,1,190"),
-    "question": ("2,0.85,74", "5,0.95,94", "4,1,190"),
-    "idle": ("0,0.9,66", "0,0.9,101", "-5,0.95,72"),
-    "auth": ("0,1,60", "7,1,60", "5,1,240"),
-    "alert": ("7,1,84", "2,1,84", "7,1,260"),
+    "done": ("0,0.9,1/6",),
+    "fail": ("0,0.9,1/8", "-3,0.95,1/8", "-7,1,1/3"),
+    "tool-fail": ("5,0.7,1/8", "-1,0.7,1/3"),
+    "permission": ("0,0.8,1/8", "7,0.9,1/8", "4,1,1/3"),
+    "question": ("2,0.85,1/8", "5,0.95,1/6", "4,1,1/3"),
+    "idle": ("0,0.9,1/8", "0,0.9,1/6", "-5,0.95,1/8"),
+    "auth": ("0,1,1/12", "7,1,1/12", "5,1,3/8"),
+    "alert": ("7,1,1/8", "2,1,1/8", "7,1,3/8"),
 }
 
 _PAYLOAD_FIELDS = (
@@ -76,11 +77,13 @@ def parse_root(root_arg: str) -> float:
     return hz
 
 
-def parse_clamped_float(lo: float, hi: float, name: str) -> Callable[[str], float]:
+def parse_clamped_float(
+    lo: float, hi: float, name: str, convert: Callable[[str], Any] = float
+) -> Callable[[str], float]:
     def _parse(arg: str) -> float:
         try:
-            val = float(arg)
-        except ValueError:
+            val = float(convert(arg))
+        except (ValueError, ZeroDivisionError, OverflowError):
             raise argparse.ArgumentTypeError(f"{name} must be a number between {lo} and {hi}: got {arg!r}") from None
         if not math.isfinite(val) or val < lo or val > hi:
             raise argparse.ArgumentTypeError(f"{name} must be between {lo} and {hi}: got {arg!r}")
@@ -105,9 +108,13 @@ def parse_positive_float(hi: float, name: str) -> Callable[[str], float]:
 def parse_note(arg: str) -> tuple[float, float, float]:
     parts = arg.split(",")
     if len(parts) != 3:
-        raise argparse.ArgumentTypeError(f"expected semitones,vol,ms: got {arg!r}")
-    s, v, ms = (parse_clamped_float(*limits)(p) for limits, p in zip(NOTE_LIMITS, parts, strict=True))
-    return (s, v, ms)
+        raise argparse.ArgumentTypeError(f"expected semitones,vol,beats: got {arg!r}")
+    converts = (float, float, Fraction)
+    s, v, beats = (
+        parse_clamped_float(*limits, convert)(p)
+        for limits, convert, p in zip(NOTE_LIMITS, converts, parts, strict=True)
+    )
+    return (s, v, beats)
 
 
 def parse_port(arg: str) -> int:
@@ -169,9 +176,11 @@ def _parse_note_item(item: object) -> tuple[float, float, float]:
     if isinstance(item, str):
         return _parse_note_token(item)
     if not isinstance(item, (list, tuple)) or len(item) != 3:
-        raise ValueError("each note must be 'semitones,vol,ms' or [semitones, vol, ms]")
-    s, v, ms = (_check_clamped_float(val, lo, hi, name) for val, (lo, hi, name) in zip(item, NOTE_LIMITS, strict=True))
-    return (s, v, ms)
+        raise ValueError("each note must be 'semitones,vol,beats' or [semitones, vol, beats]")
+    s, v, beats = (
+        _check_clamped_float(val, lo, hi, name) for val, (lo, hi, name) in zip(item, NOTE_LIMITS, strict=True)
+    )
+    return (s, v, beats)
 
 
 def _parse_notes(
@@ -258,9 +267,12 @@ class PlayRequest:
     queued_at: float = 0.0
     superseded: bool = False
     started: bool = False
+    phase: str = "waiting"
+    played_at: float = 0.0
+    snapshot: dict[str, Any] | None = None
 
     def to_payload(self) -> dict[str, Any]:
-        payload: dict[str, Any] = {"notes": [[s, v, ms] for s, v, ms in self.notes]}
+        payload: dict[str, Any] = {"notes": [[s, v, beats] for s, v, beats in self.notes]}
         for field in _PAYLOAD_FIELDS:
             val = getattr(self, field)
             if val is not None:

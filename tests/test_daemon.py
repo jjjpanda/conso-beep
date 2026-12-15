@@ -16,9 +16,13 @@ from conso_beep.request import MELODIES, PlayRequest
 
 class TestRequestParsing(unittest.TestCase):
     def test_parse_note(self):
-        self.assertEqual(request.parse_note("0,0.9,99"), (0.0, 0.9, 99.0))
-        self.assertEqual(request.parse_note("-3,0.5,100"), (-3.0, 0.5, 100.0))
-        for bad in ("0,0.9", "49,0.5,100", "0,1.1,100", "0,0.5,-1", "a,b,c"):
+        self.assertEqual(request.parse_note("0,0.9,1/8"), (0.0, 0.9, 0.125))
+        self.assertEqual(request.parse_note("-3,0.5,0.125"), (-3.0, 0.5, 0.125))
+        self.assertEqual(request.parse_note("4,1,3/8"), (4.0, 1.0, 0.375))
+        self.assertAlmostEqual(request.parse_note("0,1,1/6")[2], 1 / 6)
+        self.assertEqual(request.parse_note("0,1,0"), (0.0, 1.0, 0.0))
+        bad_notes = ("0,0.9", "49,0.5,1/8", "0,1.1,1/8", "0,0.5,-1/8", "0,0.5,1/0", "0,0.5,17", "0,0.5,1/x", "a,b,c")
+        for bad in bad_notes:
             with self.subTest(bad=bad), self.assertRaises(argparse.ArgumentTypeError):
                 request.parse_note(bad)
 
@@ -35,7 +39,7 @@ class TestRequestParsing(unittest.TestCase):
     def test_from_payload_cli_and_dashboard(self):
         cli_req = PlayRequest.from_payload(
             {
-                "notes": [[0, 0.9, 99], [-3, 0.5, 120]],
+                "notes": [[0, 0.9, 0.25], [-3, 0.5, 0.5]],
                 "root": 440,
                 "pan": -0.5,
                 "muffle": 0.2,
@@ -48,7 +52,7 @@ class TestRequestParsing(unittest.TestCase):
                 "console_hwnd": 123,
             }
         )
-        self.assertEqual(cli_req.notes, [(0.0, 0.9, 99.0), (-3.0, 0.5, 120.0)])
+        self.assertEqual(cli_req.notes, [(0.0, 0.9, 0.25), (-3.0, 0.5, 0.5)])
         self.assertEqual(cli_req.root, 440.0)
         self.assertIsNone(cli_req.mic)
         self.assertEqual(cli_req.pan, -0.5)
@@ -66,41 +70,43 @@ class TestRequestParsing(unittest.TestCase):
         self.assertEqual(melody_req.mic, request.DEFAULT_MIC_SECONDS)
         self.assertIsNone(melody_req.tone)
 
-        str_req = PlayRequest.from_payload({"notes": "0,0.8,80 4,0.9,100", "timbre": "marimba", "use_mic": False})
-        self.assertEqual(str_req.notes, [(0.0, 0.8, 80.0), (4.0, 0.9, 100.0)])
+        str_req = PlayRequest.from_payload({"notes": "0,0.8,1/8 4,0.9,0.25", "timbre": "marimba", "use_mic": False})
+        self.assertEqual(str_req.notes, [(0.0, 0.8, 0.125), (4.0, 0.9, 0.25)])
         self.assertEqual(str_req.tone, "marimba")
         self.assertIsNone(str_req.mic)
 
-        mic_req = PlayRequest.from_payload({"notes": [[0, 0.9, 99]], "use_mic": True})
+        mic_req = PlayRequest.from_payload({"notes": [[0, 0.9, 0.25]], "use_mic": True})
         self.assertEqual(mic_req.mic, request.DEFAULT_MIC_SECONDS)
 
     def test_from_payload_invalid_inputs(self):
         invalid_payloads: list[Any] = [
             [],
             {},
-            {"notes": [[0, 0.9, 99]], "root": True},
-            {"notes": [[0, 0.9, 99]], "volume": False},
-            {"notes": [[0, 0.9, 99]], "ticks": True},
-            {"notes": [[0, 0.9, 99]], "pan": True},
-            {"notes": [[0, 0.9, 99]], "muffle": False},
-            {"notes": [[0, 0.9, 99]], "cooldown": True},
-            {"notes": [[0, 0.9, 99]], "mic": True},
-            {"notes": [[0, 0.9, 99]], "console_hwnd": False},
-            {"notes": [[True, 0.5, 100]]},
-            {"notes": [[0, 0.9, 99]], "lineage": [True]},
-            {"notes": [[0, 0.9, 99]], "volume": 1.5},
-            {"notes": [[0, 0.9, 99]], "pan": -1.1},
-            {"notes": [[0, 0.9, 99]], "muffle": -0.1},
-            {"notes": [[0, 0.9, 99]], "ticks": 4},
-            {"notes": [[0, 0.9, 99]], "cooldown": 61.0},
-            {"notes": [[0, 0.9, 99]], "root": 0},
-            {"notes": [[0, 0.9, 99]], "root": 25000},
-            {"notes": [[0, 0.9, 99]], "mic": 0},
-            {"notes": [[0, 0.9, 99]], "mic": 31},
-            {"notes": [[0, 0.9, 99]], "lineage": [1]},
+            {"notes": [[0, 0.9, 0.25]], "root": True},
+            {"notes": [[0, 0.9, 0.25]], "volume": False},
+            {"notes": [[0, 0.9, 0.25]], "ticks": True},
+            {"notes": [[0, 0.9, 0.25]], "pan": True},
+            {"notes": [[0, 0.9, 0.25]], "muffle": False},
+            {"notes": [[0, 0.9, 0.25]], "cooldown": True},
+            {"notes": [[0, 0.9, 0.25]], "mic": True},
+            {"notes": [[0, 0.9, 0.25]], "console_hwnd": False},
+            {"notes": [[True, 0.5, 0.5]]},
+            {"notes": [[0, 0.9, 17]]},
+            {"notes": "0,0.9,1/0"},
+            {"notes": [[0, 0.9, 0.25]], "lineage": [True]},
+            {"notes": [[0, 0.9, 0.25]], "volume": 1.5},
+            {"notes": [[0, 0.9, 0.25]], "pan": -1.1},
+            {"notes": [[0, 0.9, 0.25]], "muffle": -0.1},
+            {"notes": [[0, 0.9, 0.25]], "ticks": 4},
+            {"notes": [[0, 0.9, 0.25]], "cooldown": 61.0},
+            {"notes": [[0, 0.9, 0.25]], "root": 0},
+            {"notes": [[0, 0.9, 0.25]], "root": 25000},
+            {"notes": [[0, 0.9, 0.25]], "mic": 0},
+            {"notes": [[0, 0.9, 0.25]], "mic": 31},
+            {"notes": [[0, 0.9, 0.25]], "lineage": [1]},
             {"melody": "unknown-melody"},
-            {"notes": [[0, 0.9, 99]], "root": 440, "mic": 2.0},
-            {"notes": [[0, 0.9, 99]], "auto_key": 2.0, "avoid_speech": 1.0},
+            {"notes": [[0, 0.9, 0.25]], "root": 440, "mic": 2.0},
+            {"notes": [[0, 0.9, 0.25]], "auto_key": 2.0, "avoid_speech": 1.0},
         ]
         for payload in invalid_payloads:
             with self.subTest(payload=payload), self.assertRaises(ValueError):
@@ -110,7 +116,7 @@ class TestRequestParsing(unittest.TestCase):
 class TestDaemonLogic(unittest.TestCase):
     def test_idle_expiry_and_play_admission_are_exclusive(self):
         for headers in ({}, {"version": __version__}):
-            body = {"notes": [[0, 0.9, 99]], **headers}
+            body = {"notes": [[0, 0.9, 0.25]], **headers}
             with self.subTest(headers=headers):
                 stopped = daemon._Daemon(None)
                 stopped.activity["ts"] -= daemon.DAEMON_IDLE_S + 1
@@ -126,10 +132,10 @@ class TestDaemonLogic(unittest.TestCase):
                 self.assertIsNone(busy.idle_wait_or_stop())
                 self.assertFalse(busy.stop_event.is_set())
 
-    def test_sessions_isolate_queue_clear_and_cooldown(self):
+    def test_sessions_isolate_queue_and_clear(self):
         d = daemon._Daemon(None)
         a, b, unscoped, newer = [
-            PlayRequest(notes=[(0, 0.9, 99)], lineage=[100, 50], session=s) for s in ("a", "b", None, "a")
+            PlayRequest(notes=[(0, 0.9, 0.25)], lineage=[100, 50], session=s) for s in ("a", "b", None, "a")
         ]
         with patch.object(daemon.hostwin, "anchors", side_effect=lambda lines: [100] * len(lines)):
             for req in (a, b, unscoped, newer):
@@ -141,10 +147,24 @@ class TestDaemonLogic(unittest.TestCase):
             self.assertTrue(newer.superseded)
             self.assertFalse(b.superseded)
             self.assertFalse(unscoped.superseded)
-            d._record_played_locked(a)
-            self.assertGreater(d.cooldown_left(newer), 0)
-            self.assertEqual(d.cooldown_left(b), 0)
-            self.assertEqual(d.cooldown_left(unscoped), 0)
+            self.assertEqual((a.phase, newer.phase, b.phase), ("replaced", "cleared", "waiting"))
+
+    def test_status_logs_beeps_newest_first(self):
+        d = daemon._Daemon(None)
+        notes = [request.parse_note(t) for t in MELODIES["done"]]
+        d.enqueue(PlayRequest(notes=notes, lineage=[100, 50], session="a", cwd="/work/proj"))
+        d.enqueue_dashboard(PlayRequest(notes=[(4, 0.9, 0.25)]))
+        with patch.object(daemon, "idle_seconds", return_value=None):
+            log = d.status()["log"]
+        self.assertEqual(
+            [(r["melody"], r["session"], r["status"]) for r in log],
+            [
+                ("1 notes", "dashboard", "waiting"),
+                ("done", "a", "waiting"),
+            ],
+        )
+        self.assertEqual(log[1]["folder"], "proj")
+        self.assertGreater(log[1]["starts_in_s"], 0)
 
     def test_reject_invalid_session(self):
         d = daemon._Daemon(None)
@@ -155,19 +175,20 @@ class TestDaemonLogic(unittest.TestCase):
 
     def test_supersede_and_enqueue(self):
         d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
-        r1 = PlayRequest(notes=[(0, 0.9, 99)], lineage=[100, 50])
-        r2 = PlayRequest(notes=[(4, 0.9, 99)], lineage=[200, 50])
-        r3 = PlayRequest(notes=[(7, 0.9, 99)], lineage=[300, 50])
+        r1 = PlayRequest(notes=[(0, 0.9, 0.25)], lineage=[100, 50])
+        r2 = PlayRequest(notes=[(4, 0.9, 0.25)], lineage=[200, 50])
+        r3 = PlayRequest(notes=[(7, 0.9, 0.25)], lineage=[300, 50])
 
         with patch("conso_beep.daemon.hostwin.anchors", return_value=[50]):
             d.enqueue(r1)
             self.assertEqual(len(d.waiting), 1)
             self.assertEqual(d.activity["pending"], 1)
+            r1.queued_at -= 9
             d.enqueue(r2)
 
         self.assertTrue(r1.superseded)
         self.assertFalse(r2.superseded)
-        self.assertEqual(r2.queued_at, r1.queued_at)
+        self.assertGreater(r2.queued_at, r1.queued_at + 8)
         self.assertEqual(d.activity["pending"], 2)
 
         r2.started = True
@@ -180,9 +201,23 @@ class TestDaemonLogic(unittest.TestCase):
             d.supersede(r3)
         self.assertFalse(r2.superseded)
 
+    def test_clear_only_named_melody(self):
+        d = daemon._Daemon(None)
+        perm, fail = (
+            PlayRequest(notes=[request.parse_note(t) for t in MELODIES[m]], lineage=[100, 50])
+            for m in ("permission", "tool-fail")
+        )
+        d.waiting.extend([perm, fail])
+        with patch.object(daemon.hostwin, "anchors", side_effect=lambda lines: [50] * len(lines)):
+            self.assertEqual(d.clear({"lineage": [300, 50], "melody": "permission"})[0], 200)
+        self.assertEqual((perm.phase, fail.phase), ("cleared", "waiting"))
+        self.assertEqual(d.clear({"lineage": [300, 50], "melody": "nope"})[0], 400)
+        self.assertEqual(d.clear({"lineage": [300, 50], "melody": "permission", "version": "0.0.0"})[0], 409)
+        self.assertEqual(fail.phase, "waiting")
+
     def test_clear_supersedes_same_session(self):
         d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
-        r1 = PlayRequest(notes=[(0, 0.9, 99)], lineage=[100, 50])
+        r1 = PlayRequest(notes=[(0, 0.9, 0.25)], lineage=[100, 50])
         with patch("conso_beep.daemon.hostwin.anchors", return_value=[50]):
             d.enqueue(r1)
             self.assertEqual(d.clear({"lineage": [300, 77]}), (200, {"ok": True}))
@@ -194,34 +229,37 @@ class TestDaemonLogic(unittest.TestCase):
         self.assertEqual(d.clear({"lineage": ["x"]})[0], 400)
         self.assertEqual(d.clear([])[0], 400)
 
-    def test_mid_play_cooldown(self):
+    def test_cooldown_delays_each_beep(self):
         d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
-        started = threading.Event()
-        release = threading.Event()
+        delayed = PlayRequest(notes=[(0, 0.9, 0.25)], lineage=[100, 50], cooldown=5.0)
+        instant = PlayRequest(notes=[(0, 0.9, 0.25)], cooldown=0.0)
+        d.enqueue(delayed)
+        d.enqueue(instant)
+        self.assertGreater(d.cooldown_left(delayed), 4.0)
+        self.assertEqual(d.cooldown_left(instant), 0.0)
+        with patch("conso_beep.daemon.hostwin.anchors", side_effect=lambda lines: [50] * len(lines)):
+            d.clear({"lineage": [300, 50]})
+        with patch("conso_beep.daemon.synth.play_notes") as play_mock:
+            d.play_request(delayed)
+        play_mock.assert_not_called()
+        self.assertEqual(delayed.phase, "cleared")
 
-        def fake_play_notes(*_args, **_kwargs):
-            started.set()
-            release.wait(timeout=2.0)
+    def test_cooldown_reports_clear_from_final_sleep(self):
+        d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
+        req = PlayRequest(notes=[(0, 0.9, 0.25)], cooldown=0.0)
+        req.queued_at = time.monotonic()
+        req.superseded = True
+        self.assertFalse(d.wait_cooldown(req))
 
-        r1 = PlayRequest(notes=[(0, 0.9, 99)], root=440.0, lineage=[100, 50], cooldown=5.0)
-        r2 = PlayRequest(notes=[(4, 0.9, 99)], root=440.0, lineage=[200, 50], cooldown=5.0)
-
+    def test_startup_loser_forwards_to_running_daemon(self):
+        req = PlayRequest(notes=[(0, 0.9, 0.25)])
         with (
-            patch(
-                "conso_beep.daemon.hostwin.anchors",
-                side_effect=lambda lines: [line[-1] if line else None for line in lines],
-            ),
-            patch("conso_beep.daemon.haptics.with_taps", side_effect=lambda gate, _ticks: gate),
-            patch("conso_beep.daemon.synth.play_notes", side_effect=fake_play_notes),
+            patch("conso_beep.beep.send_to_daemon", return_value=True) as send_mock,
+            patch("conso_beep.daemon.synth.play_notes") as play_mock,
         ):
-            t1 = threading.Thread(target=d.play_request, args=(r1,))
-            t1.start()
-            try:
-                self.assertTrue(started.wait(timeout=2.0))
-                self.assertGreater(d.cooldown_left(r2), 0.0)
-            finally:
-                release.set()
-                t1.join(timeout=2.0)
+            daemon._play_fallback(req, lambda _req: (0.0, 0.0, 0), 47999)
+        send_mock.assert_called_once_with(req, port=47999, strict=True)
+        play_mock.assert_not_called()
 
     def test_live_gain_and_gain_override(self):
         d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
@@ -231,7 +269,7 @@ class TestDaemonLogic(unittest.TestCase):
         def fake_play_notes(*_args, **kwargs):
             captured.append(kwargs["get_gain"])
 
-        req = PlayRequest(notes=[(0, 0.9, 99)], root=440.0)
+        req = PlayRequest(notes=[(0, 0.9, 0.25)], root=440.0)
         with (
             patch.object(d.mic, "resolve_for_args", return_value=(440.0, 0.42, "sine")) as resolve_mock,
             patch("conso_beep.daemon.haptics.with_taps", side_effect=lambda gate, _ticks: gate),
@@ -265,7 +303,7 @@ class TestDaemonLogic(unittest.TestCase):
             events.append("mic_closed")
             mic_closed.set()
 
-        req = PlayRequest(notes=[(0, 0.9, 99)], root=440.0)
+        req = PlayRequest(notes=[(0, 0.9, 0.25)], root=440.0, cooldown=0.0)
         with (
             patch("conso_beep.daemon.haptics.warm"),
             patch("conso_beep.daemon.haptics.with_taps", side_effect=lambda gate, _ticks: gate),
@@ -338,7 +376,7 @@ class TestDaemonLogic(unittest.TestCase):
 
     def test_play_request_stops_daemon_when_reset_device_fails(self):
         d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
-        req = PlayRequest(notes=[(0, 0.9, 99)], root=440.0)
+        req = PlayRequest(notes=[(0, 0.9, 0.25)], root=440.0)
         with (
             patch("conso_beep.daemon.haptics.with_taps", side_effect=lambda gate, _ticks: gate),
             patch("conso_beep.daemon.synth.play_notes", side_effect=synth.PortAudioError("boom")),
@@ -363,7 +401,13 @@ class TestEntryPoint(unittest.TestCase):
             initial = spawn.call_args.kwargs["init_payload"]
             self.assertEqual(PlayRequest.from_payload(initial).session, "tab")
             beep.main(["--session", "tab", "--clear"])
-            self.assertEqual(post.call_args.args, ("/api/clear", {"lineage": [100], "session": "tab"}))
+            self.assertEqual(
+                post.call_args.args, ("/api/clear", {"lineage": [100], "version": __version__, "session": "tab"})
+            )
+            beep.main(["--clear", "--melody", "permission"])
+            self.assertEqual(
+                post.call_args.args, ("/api/clear", {"lineage": [100], "version": __version__, "melody": "permission"})
+            )
 
     def test_verbose_dispatch_survives_deleted_cwd(self):
         with (
