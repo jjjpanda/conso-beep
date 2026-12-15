@@ -18,7 +18,7 @@ X11 needs `libXss.so.1` and `libXinerama.so.1`.
 
 A daemon on port `47392` plays beeps and serves a dashboard.
 
-Notes are `semitones,vol,beats`. Beats is the gap to the next note, like `1/8` or `0.125`, at 96 BPM. In `--mic` music mode the daemon follows the room's tempo, folded by octaves into 72-128 BPM.
+Notes are `semitones,vol,beats`. Beats is the gap to the next note, like `1/8` or `0.125`, at 96 BPM. When `--auto-key` or `--mic` hears music, the daemon follows the room's tempo, folded by octaves into 72-128 BPM.
 
 ## Features
 
