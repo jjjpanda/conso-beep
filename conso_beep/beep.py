@@ -94,7 +94,7 @@ def build_arg_parser():
         default=None,
         metavar="SECONDS",
         help=f"analyze SECONDS (default {DEFAULT_MIC_SECONDS}) of mic audio, "
-        "auto-detect music vs talking and use --auto-key or --avoid-speech behavior",
+        "auto-detect music vs talking and use --auto-key behavior or the default root",
     )
     parser.add_argument(
         "--pan",
@@ -163,7 +163,7 @@ def build_arg_parser():
         type=parse_note,
         metavar="semitones,vol,beats",
         help="semitones from root (-48 to 48), snapped to the root's major scale; vol 0-1, 0 is a rest; "
-        "beats until the next note (0-16, e.g. 1/8 or 0.125) at 96 BPM, or the room's tempo folded by octaves into 72-128 BPM; notes ring past it",
+        "beats until the next note (0-16, e.g. 1/8 or 0.125) at 96 BPM, or the room's tempo (daemon only) folded by octaves into 72-128 BPM; notes ring past it",
     )
     return parser
 
