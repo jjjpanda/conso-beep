@@ -61,10 +61,10 @@ class TestSynth(unittest.TestCase):
 
     def test_render_phrase_rest_only(self):
         self.assertIsNone(synth.render_phrase(440.0, []))
-        self.assertIsNone(synth.render_phrase(440.0, [(0, 0.0, 100), (4, 0.0, 100)]))
+        self.assertIsNone(synth.render_phrase(440.0, [(0, 0.0, 1 / 8), (4, 0.0, 1 / 8)]))
 
     def test_render_phrase_stereo_multi_note(self):
-        out = synth.render_phrase(440.0, [(0, 0.8, 80), (4, 0.9, 120)], timbre="marimba")
+        out = synth.render_phrase(440.0, [(0, 0.8, 1 / 8), (4, 0.9, 1 / 6)], timbre="marimba")
         self.assertIsNotNone(out)
         assert out is not None
         self.assertEqual(out.ndim, 2)
@@ -74,12 +74,21 @@ class TestSynth(unittest.TestCase):
         self.assertGreater(float(np.abs(out).max()), 0.0)
         self.assertFalse(np.allclose(out[:, 0], out[:, 1]))
 
-    def test_tempo_scale_snaps_spacing_to_room_beat(self):
-        notes = [(0, 1, 84), (-3, 1, 84), (-7, 1, 185)]
-        self.assertEqual(synth.tempo_scale(notes), synth.TEMPO)
-        self.assertEqual(synth.tempo_scale([(0, 1, 99)], 500.0), synth.TEMPO)
-        self.assertAlmostEqual(synth.tempo_scale(notes, 500.0) * 84, 62.5)
-        self.assertAlmostEqual(synth.tempo_scale(notes, 437.5), synth.TEMPO * synth.TEMPO_FIT[1])
+    def test_beat_length_snaps_room_beat_near_default(self):
+        self.assertEqual(synth.beat_length(), 625.0)
+        self.assertEqual(synth.beat_length(500.0), 500.0)
+        self.assertEqual(synth.beat_length(250.0), 500.0)
+        self.assertEqual(synth.beat_length(1000.0), 500.0)
+        self.assertEqual(synth.beat_length(400.0), 800.0)
+        self.assertAlmostEqual(synth.beat_length(440.0), 625.0 * synth.TEMPO_FIT[1])
+        self.assertAlmostEqual(synth.beat_length(450.0), 625.0 * synth.TEMPO_FIT[0])
+
+    def test_render_phrase_spaces_notes_by_beat_fraction(self):
+        for beat_ms, gap_ms in ((None, 78.125), (400.0, 100.0)):
+            with self.subTest(beat_ms=beat_ms), patch.object(synth, "place") as place:
+                synth.render_phrase(440.0, [(0, 1, 1 / 8), (4, 1, 1 / 8)], beat_ms=beat_ms)
+                first, second = (c.args[2] for c in place.call_args_list)
+                self.assertEqual(second - first, round(synth.SAMPLE_RATE * gap_ms / 1000))
 
     def test_reset_device_handles_missing_private_hooks(self):
         with patch.object(synth, "sd", SimpleNamespace()):

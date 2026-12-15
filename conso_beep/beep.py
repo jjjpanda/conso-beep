@@ -57,7 +57,7 @@ def build_arg_parser():
         prog="conso-beep",
         epilog=f"Mic SECONDS is capped at {MAX_RECORD_SECONDS:g}: a fresh recording with --sync, "
         f"otherwise a lookback over audio the daemon already heard. Without a mic mode or --volume, volume is {DEFAULT_GAIN:g}. "
-        "Use -- before negative semitones, e.g. conso-beep --root 440 -- -3,0.7,90",
+        "Use -- before negative semitones, e.g. conso-beep --root 440 -- -3,0.7,1/6",
     )
     root_group = parser.add_mutually_exclusive_group(required=False)
     root_group.add_argument(
@@ -161,9 +161,9 @@ def build_arg_parser():
         "notes",
         nargs="*",
         type=parse_note,
-        metavar="semitones,vol,ms",
+        metavar="semitones,vol,beats",
         help="semitones from root (-48 to 48), snapped to the root's major scale; vol 0-1, 0 is a rest; "
-        "ms until the next note (0-10000), notes ring past it",
+        "beats until the next note (0-16, e.g. 1/8 or 0.125) at 96 BPM, or the room's tempo folded by octaves into 72-128 BPM; notes ring past it",
     )
     return parser
 

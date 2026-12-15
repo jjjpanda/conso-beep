@@ -11,7 +11,7 @@ SAMPLE_RATE = 44100
 DEFAULT_TIMBRE = "sine"
 RELEASE_S = 0.025
 TAIL_S = 0.04
-TEMPO = 0.93
+DEFAULT_BEAT_MS = 625.0
 TEMPO_FIT = (0.75, 1.33)
 LEAD_S = 0.002
 STEREO_SPREAD = 0.24
@@ -115,21 +115,19 @@ def place(out, mono, onset, pan):
         out[onset : onset + n] += pan_stereo(mono[:n], pan)
 
 
-def tempo_scale(notes, beat_ms=None):
-    gaps = [ms for *_, ms in notes[:-1] if ms > 0]
-    if not beat_ms or not gaps:
-        return TEMPO
-    step = TEMPO * sum(gaps) / len(gaps)
-    grid = beat_ms * 2 ** round(math.log2(step / beat_ms))
-    return TEMPO * min(max(grid / step, TEMPO_FIT[0]), TEMPO_FIT[1])
+def beat_length(beat_ms=None):
+    if not beat_ms:
+        return DEFAULT_BEAT_MS
+    grid = beat_ms * 2 ** round(math.log2(DEFAULT_BEAT_MS / beat_ms))
+    return DEFAULT_BEAT_MS * min(max(grid / DEFAULT_BEAT_MS, TEMPO_FIT[0]), TEMPO_FIT[1])
 
 
 def render_phrase(root_hz, notes, timbre=DEFAULT_TIMBRE, beat_ms=None):
     spec = TIMBRES.get(timbre, TIMBRES[DEFAULT_TIMBRE])
     ring = int(SAMPLE_RATE * spec.ring_s)
     lead = int(SAMPLE_RATE * LEAD_S)
-    scale = tempo_scale(notes, beat_ms)
-    starts = [lead + round(SAMPLE_RATE * ms * scale / 1000) for ms in np.cumsum([0] + [ms for *_, ms in notes])]
+    beat = beat_length(beat_ms)
+    starts = [lead + round(SAMPLE_RATE * t * beat / 1000) for t in np.cumsum([0] + [beats for *_, beats in notes])]
     voiced = [(semi, vol, start) for (semi, vol, _), start in zip(notes, starts[:-1], strict=True) if vol > 0]
     if not voiced:
         return None
