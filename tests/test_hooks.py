@@ -33,6 +33,26 @@ class TestClaudeHook(unittest.TestCase):
                 self.assertEqual(calls("claude", payload), (expected, None))
 
 
+class TestCodexHook(unittest.TestCase):
+    def test_events_map_to_beeps(self):
+        cleared = [["--clear", "--melody", "permission"], ["--clear", "--melody", "done"]]
+        cases = [
+            ({"hook_event_name": "UserPromptSubmit"}, [["--clear"]]),
+            ({"hook_event_name": "PermissionRequest"}, [["--mic", "--melody", "permission"]]),
+            ({"hook_event_name": "PostToolUse", "tool_response": {"exit_code": 0}}, cleared),
+            ({"hook_event_name": "PostToolUse", "tool_response": "ok"}, cleared),
+            (
+                {"hook_event_name": "PostToolUse", "tool_response": {"exit_code": 1}},
+                [*cleared, ["--mic", "--melody", "tool-fail"]],
+            ),
+            ({"hook_event_name": "Stop"}, [["--mic", "--melody", "done"]]),
+            ({"hook_event_name": "SessionStart"}, []),
+        ]
+        for payload, expected in cases:
+            with self.subTest(payload=payload):
+                self.assertEqual(calls("codex", payload), (expected, None))
+
+
 class TestAntigravityHook(unittest.TestCase):
     def test_events_map_to_beeps(self):
         allow = {"decision": "allow"}

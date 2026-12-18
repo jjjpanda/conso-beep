@@ -61,7 +61,28 @@ def antigravity(payload: dict) -> tuple[list[list[str]], dict | None]:
     return [], {}
 
 
-HARNESSES = {"claude": claude, "antigravity": antigravity}
+def tool_failed(payload: dict) -> bool:
+    result = payload.get("tool_response")
+    if not isinstance(result, dict):
+        return bool(payload.get("error"))
+    return bool(payload.get("error") or result.get("is_error") or result.get("exit_code") or result.get("exitCode"))
+
+
+def codex(payload: dict) -> tuple[list[list[str]], dict | None]:
+    event = payload.get("hook_event_name", "")
+    if event == "UserPromptSubmit":
+        return [CLEAR], None
+    if event == "PermissionRequest":
+        return [play("permission")], None
+    if event == "PostToolUse":
+        cleared = [clear("permission"), clear("done")]
+        return cleared + ([play("tool-fail")] if tool_failed(payload) else []), None
+    if event == "Stop":
+        return [play("done")], None
+    return [], None
+
+
+HARNESSES = {"claude": claude, "antigravity": antigravity, "codex": codex}
 
 
 def working_dir(payload: dict) -> str | None:
