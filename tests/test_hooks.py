@@ -1,0 +1,68 @@
+import io
+import json
+import unittest
+from unittest.mock import patch
+
+from conso_beep import hooks
+
+
+def calls(harness, payload):
+    return hooks.HARNESSES[harness](payload)
+
+
+class TestClaudeHook(unittest.TestCase):
+    def test_events_map_to_beeps(self):
+        cases = [
+            ({"hook_event_name": "UserPromptSubmit"}, [["--clear"]]),
+            ({"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion"}, [["--mic", "--melody", "question"]]),
+            ({"hook_event_name": "PreToolUse", "tool_name": "Bash"}, []),
+            ({"hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion"}, [["--clear"]]),
+            (
+                {"hook_event_name": "PostToolUse", "tool_name": "Bash"},
+                [["--clear", "--melody", "permission"], ["--clear", "--melody", "done"]],
+            ),
+            ({"hook_event_name": "PostToolUseFailure"}, [["--mic", "--melody", "tool-fail"]]),
+            ({"hook_event_name": "StopFailure"}, [["--mic", "--melody", "fail"]]),
+            ({"hook_event_name": "Stop"}, [["--mic", "--melody", "done"]]),
+            ({"hook_event_name": "ElicitationResult"}, [["--clear"]]),
+            ({"hook_event_name": "Notification", "notification_type": "auth_success"}, [["--mic", "--melody", "auth"]]),
+            ({"hook_event_name": "Notification", "notification_type": "idle_prompt"}, []),
+        ]
+        for payload, expected in cases:
+            with self.subTest(payload=payload):
+                self.assertEqual(calls("claude", payload), (expected, None))
+
+
+class TestAntigravityHook(unittest.TestCase):
+    def test_events_map_to_beeps(self):
+        allow = {"decision": "allow"}
+        ask = {"toolCall": {"name": "ask_question"}}
+        cases = [
+            ({"hookEventName": "PreInvocation", "invocationNum": 0}, [["--clear"]], {}),
+            ({"hookEventName": "PreInvocation", "invocationNum": 2}, [["--clear", "--melody", "done"]], {}),
+            ({"hookEventName": "PreToolUse"} | ask, [["--mic", "--melody", "question"]], allow),
+            ({"hookEventName": "PostToolUse", "error": "x"} | ask, [["--clear"]], {}),
+            ({"hookEventName": "PostToolUse", "error": "x"}, [["--mic", "--melody", "tool-fail"]], {}),
+            ({"hookEventName": "PostToolUse"}, [], {}),
+            ({"hookEventName": "Stop", "terminationReason": "ERROR"}, [["--mic", "--melody", "fail"]], allow),
+            ({"hookEventName": "Stop", "terminationReason": "USER_CANCELED"}, [["--clear"]], allow),
+            ({"hookEventName": "Stop", "fullyIdle": False}, [], allow),
+            ({"hookEventName": "Stop"}, [["--mic", "--melody", "done"]], allow),
+        ]
+        for payload, expected, response in cases:
+            with self.subTest(payload=payload):
+                self.assertEqual(calls("antigravity", payload), (expected, response))
+
+    def test_main_prints_response_even_when_beep_fails(self):
+        stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"hookEventName": "Stop"}).encode()))
+        with (
+            patch.object(hooks.sys, "stdin", stdin),
+            patch.object(hooks.beep, "main", side_effect=OSError("x")),
+            patch("builtins.print") as printed,
+        ):
+            self.assertEqual(hooks.main(["antigravity"]), 0)
+        self.assertEqual(printed.call_args_list[-1].args, ('{"decision": "allow"}',))
+
+
+if __name__ == "__main__":
+    unittest.main()
