@@ -11,10 +11,11 @@ X11 needs `libXss.so.1` and `libXinerama.so.1`.
 ## Use
 
 - [examples/usage.sh](examples/usage.sh): CLI calls.
-- [examples/claude-settings.json](examples/claude-settings.json): Claude Code hooks.
-- [examples/opencode-tui.js](examples/opencode-tui.js): OpenCode V2 TUI plugin.
-- [examples/agy-beep-hook.py](examples/agy-beep-hook.py): `agy` hook. It imports `conso_beep`, so put a `conso-beep` checkout next to it or install the package for the hook's Python.
-- Swap in the path from `which conso-beep`, since hooks may miss your venv.
+- [examples/claude-settings.json](examples/claude-settings.json): Claude Code hooks. Each runs `python -S /path/to/conso-beep/conso_beep/__main__.py hook claude`.
+- `agy`: point each hook at `python -S /path/to/conso-beep/conso_beep/__main__.py hook antigravity`.
+- Codex: point `UserPromptSubmit`, `PermissionRequest`, `PostToolUse` and `Stop` at `... hook codex`.
+- OpenCode V2: wrap [opencode.js](opencode.js) in a TUI plugin with `import { plugin } from "file:///path/to/conso-beep/opencode.js"` and `export default Plugin.define(plugin)`. Set `CONSO_BEEP_PYTHON` to pick the Python.
+- Hooks may miss your venv, so use a full Python path.
 
 A daemon on port `47392` plays beeps and serves a dashboard.
 
