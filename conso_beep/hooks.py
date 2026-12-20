@@ -1,6 +1,9 @@
 import json
 import os
+import re
 import sys
+import tempfile
+from pathlib import Path
 
 from . import beep
 
@@ -46,6 +49,7 @@ def antigravity(payload: dict) -> tuple[list[list[str]], dict | None]:
     if event == "PreToolUse":
         return ([play("question")] if asks else []), {"decision": "allow"}
     if event == "PostToolUse":
+        rearm(payload)
         if asks:
             return [CLEAR], {}
         return ([play("tool-fail")] if payload.get("error") else []), {}
@@ -59,6 +63,30 @@ def antigravity(payload: dict) -> tuple[list[list[str]], dict | None]:
             return [], {"decision": "allow"}
         return [play("done")], {"decision": "allow"}
     return [], {}
+
+
+def prompt_marker(conversation: object) -> Path:
+    name = re.sub(r"[^\w-]", "", str(conversation or "")) or "none"
+    return Path(tempfile.gettempdir()) / "conso-beep" / f"agy-{name}"
+
+
+def rearm(payload: dict) -> None:
+    marker = prompt_marker(payload.get("rootConversationId") or payload.get("conversationId"))
+    if marker.exists():
+        marker.write_text("rearm", encoding="utf-8")
+
+
+def antigravity_status(payload: dict) -> tuple[list[list[str]], dict | None]:
+    marker = prompt_marker(payload.get("conversation_id"))
+    state = marker.read_text(encoding="utf-8") if marker.exists() else ""
+    if payload.get("tool_confirmation_pending"):
+        if state == "open":
+            return [], None
+        marker.parent.mkdir(exist_ok=True)
+        marker.write_text("open", encoding="utf-8")
+        return [play("permission")], None
+    marker.unlink(missing_ok=True)
+    return ([clear("permission")] if state else []), None
 
 
 def tool_failed(payload: dict) -> bool:
@@ -82,7 +110,12 @@ def codex(payload: dict) -> tuple[list[list[str]], dict | None]:
     return [], None
 
 
-HARNESSES = {"claude": claude, "antigravity": antigravity, "codex": codex}
+HARNESSES = {
+    "claude": claude,
+    "antigravity": antigravity,
+    "antigravity-status": antigravity_status,
+    "codex": codex,
+}
 
 
 def working_dir(payload: dict) -> str | None:

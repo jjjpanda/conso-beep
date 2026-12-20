@@ -1,5 +1,6 @@
 import io
 import json
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -72,6 +73,20 @@ class TestAntigravityHook(unittest.TestCase):
         for payload, expected, response in cases:
             with self.subTest(payload=payload):
                 self.assertEqual(calls("antigravity", payload), (expected, response))
+
+    def test_status_beeps_once_per_prompt(self):
+        closed = {"conversation_id": "c1"}
+        opened = closed | {"tool_confirmation_pending": True}
+        beep, quiet = [["--mic", "--melody", "permission"]], [["--clear", "--melody", "permission"]]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(hooks.tempfile, "gettempdir", return_value=tmp):
+            self.assertEqual(calls("antigravity-status", closed), ([], None))
+            self.assertEqual(calls("antigravity-status", opened), (beep, None))
+            self.assertEqual(calls("antigravity-status", opened), ([], None))
+            calls("antigravity", {"hookEventName": "PostToolUse", "conversationId": "c1"})
+            self.assertEqual(calls("antigravity-status", opened), (beep, None))
+            self.assertEqual(calls("antigravity-status", opened | {"conversation_id": "c2"}), (beep, None))
+            self.assertEqual(calls("antigravity-status", closed), (quiet, None))
+            self.assertEqual(calls("antigravity-status", closed), ([], None))
 
     def test_main_prints_response_even_when_beep_fails(self):
         stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"hookEventName": "Stop"}).encode()))
