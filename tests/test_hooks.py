@@ -98,6 +98,15 @@ class TestAntigravityHook(unittest.TestCase):
             self.assertEqual(hooks.main(["antigravity"]), 0)
         self.assertEqual(printed.call_args_list[-1].args, ('{"decision": "allow"}',))
 
+    def test_working_dir_prefers_workspace_current_dir(self):
+        self.assertEqual(
+            hooks.working_dir({"workspace": {"current_dir": "/ws"}, "cwd": "/cwd", "workspacePaths": ["/p"]}),
+            "/ws",
+        )
+        self.assertEqual(hooks.working_dir({"workspace": "bad", "cwd": "/cwd", "workspacePaths": ["/p"]}), "/cwd")
+        self.assertEqual(hooks.working_dir({"workspace": {}, "cwd": "", "workspacePaths": ["/p"]}), "/p")
+        self.assertIsNone(hooks.working_dir({}))
+
 
 if __name__ == "__main__":
     unittest.main()
