@@ -89,14 +89,16 @@ class TestAntigravityHook(unittest.TestCase):
             self.assertEqual(calls("antigravity-status", closed), ([], None))
 
     def test_main_prints_response_even_when_beep_fails(self):
-        stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"hookEventName": "Stop"}).encode()))
-        with (
-            patch.object(hooks.sys, "stdin", stdin),
-            patch.object(hooks.beep, "main", side_effect=OSError("x")),
-            patch("builtins.print") as printed,
-        ):
-            self.assertEqual(hooks.main(["antigravity"]), 0)
-        self.assertEqual(printed.call_args_list[-1].args, ('{"decision": "allow"}',))
+        for error in (OSError("x"), SystemExit(1)):
+            stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"hookEventName": "Stop"}).encode()))
+            with (
+                self.subTest(error=error),
+                patch.object(hooks.sys, "stdin", stdin),
+                patch.object(hooks.beep, "main", side_effect=error),
+                patch("builtins.print") as printed,
+            ):
+                self.assertEqual(hooks.main(["antigravity"]), 0)
+            self.assertEqual(printed.call_args_list[-1].args, ('{"decision": "allow"}',))
 
     def test_working_dir_prefers_workspace_current_dir(self):
         self.assertEqual(

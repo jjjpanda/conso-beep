@@ -1,3 +1,4 @@
+import getpass
 import json
 import os
 import re
@@ -67,7 +68,7 @@ def antigravity(payload: dict) -> tuple[list[list[str]], dict | None]:
 
 def prompt_marker(conversation: object) -> Path:
     name = re.sub(r"[^\w-]", "", str(conversation or "")) or "none"
-    return Path(tempfile.gettempdir()) / "conso-beep" / f"agy-{name}"
+    return Path(tempfile.gettempdir()) / f"conso-beep-{getpass.getuser()}" / f"agy-{name}"
 
 
 def rearm(payload: dict) -> None:
@@ -146,7 +147,7 @@ def main(argv: list[str]) -> int:
         payload = payload if isinstance(payload, dict) else {}
         calls, response = HARNESSES[harness](payload)
         play_all(calls, payload)
-    except Exception as error:
+    except (Exception, SystemExit) as error:
         print(f"[conso-beep hook] error: {error!r}", file=sys.stderr)
     if response is not None:
         print(json.dumps(response))
