@@ -123,7 +123,8 @@ HARNESSES = {
 def working_dir(payload: dict) -> str | None:
     workspace = payload.get("workspace")
     current = workspace.get("current_dir") if isinstance(workspace, dict) else None
-    for path in (current, payload.get("cwd"), *(payload.get("workspacePaths") or [])):
+    paths = payload.get("workspacePaths")
+    for path in (current, payload.get("cwd"), *(paths if isinstance(paths, list) else [])):
         if isinstance(path, str) and path:
             return path
     return None

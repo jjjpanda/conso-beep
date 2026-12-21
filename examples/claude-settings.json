@@ -12,7 +12,7 @@
     "PostToolUse": [
       {
         "hooks": [
-          { "type": "command", "command": "python -S /abs/path/to/conso-beep/conso_beep/__main__.py hook claude", "async": true }
+          { "type": "command", "command": "python -S /abs/path/to/conso-beep/conso_beep/__main__.py hook claude" }
         ]
       }
     ],

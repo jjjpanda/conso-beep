@@ -108,6 +108,8 @@ class TestAntigravityHook(unittest.TestCase):
         )
         self.assertEqual(hooks.working_dir({"workspace": "bad", "cwd": "/cwd", "workspacePaths": ["/p"]}), "/cwd")
         self.assertEqual(hooks.working_dir({"workspace": {}, "cwd": "", "workspacePaths": ["/p"]}), "/p")
+        self.assertIsNone(hooks.working_dir({"workspacePaths": "/proj"}))
+        self.assertIsNone(hooks.working_dir({"workspacePaths": 123}))
         self.assertIsNone(hooks.working_dir({}))
 
 
