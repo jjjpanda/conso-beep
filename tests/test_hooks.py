@@ -100,6 +100,20 @@ class TestAntigravityHook(unittest.TestCase):
                 self.assertEqual(calls("antigravity-status", {"conversation_id": "c1"}), ([], None))
             self.assertFalse(hooks.prompt_marker("c1").exists())
 
+    def test_rearm_updates_only_existing_marker(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(hooks.tempfile, "gettempdir", return_value=tmp):
+            marker = hooks.prompt_marker("c1")
+            hooks.rearm({"conversationId": "c1"})
+            self.assertFalse(marker.exists())
+            marker.parent.mkdir()
+            marker.write_text("open", encoding="utf-8")
+            hooks.rearm({"conversationId": "c1"})
+            self.assertEqual(marker.read_text(encoding="utf-8"), "rearm")
+            marker.unlink()
+            with patch.object(hooks.Path, "exists", return_value=True):
+                hooks.rearm({"conversationId": "c1"})
+            self.assertFalse(marker.exists())
+
     def test_main_prints_response_even_when_beep_fails(self):
         for error in (OSError("x"), SystemExit(1)):
             stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"hookEventName": "Stop"}).encode()))

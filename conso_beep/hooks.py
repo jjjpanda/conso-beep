@@ -74,8 +74,12 @@ def prompt_marker(conversation: object) -> Path:
 
 def rearm(payload: dict) -> None:
     marker = prompt_marker(payload.get("rootConversationId") or payload.get("conversationId"))
-    if marker.exists():
-        marker.write_text("rearm", encoding="utf-8")
+    try:
+        with marker.open("r+", encoding="utf-8") as file:
+            file.write("rearm")
+            file.truncate()
+    except FileNotFoundError:
+        pass
 
 
 def antigravity_status(payload: dict) -> tuple[list[list[str]], dict | None]:
