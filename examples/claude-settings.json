@@ -1,90 +1,37 @@
 {
   "hooks": {
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/abs/path/to/conso-beep --mic --wait-idle --melody done"
-          }
-        ]
-      }
-    ],
-    "Notification": [
-      {
-        "matcher": "permission_prompt",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/abs/path/to/conso-beep --mic --wait-idle --melody permission"
-          }
-        ]
-      },
-      {
-        "matcher": "elicitation_dialog",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/abs/path/to/conso-beep --mic --wait-idle --melody question"
-          }
-        ]
-      }
-    ],
     "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "python -S /abs/path/to/conso-beep/conso_beep/__main__.py hook claude" }] }
+    ],
+    "PreToolUse": [
       {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/abs/path/to/conso-beep --clear"
-          }
-        ]
+        "matcher": "AskUserQuestion",
+        "hooks": [{ "type": "command", "command": "python -S /abs/path/to/conso-beep/conso_beep/__main__.py hook claude" }]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "AskUserQuestion",
         "hooks": [
-          {
-            "type": "command",
-            "command": "/abs/path/to/conso-beep --clear"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/abs/path/to/conso-beep --clear --melody permission"
-          }
+          { "type": "command", "command": "python -S /abs/path/to/conso-beep/conso_beep/__main__.py hook claude" }
         ]
       }
     ],
     "PostToolUseFailure": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/abs/path/to/conso-beep --clear --melody permission"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/abs/path/to/conso-beep --mic --wait-idle --melody tool-fail"
-          }
-        ]
-      }
+      { "hooks": [{ "type": "command", "command": "python -S /abs/path/to/conso-beep/conso_beep/__main__.py hook claude" }] }
     ],
     "ElicitationResult": [
+      { "hooks": [{ "type": "command", "command": "python -S /abs/path/to/conso-beep/conso_beep/__main__.py hook claude" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "python -S /abs/path/to/conso-beep/conso_beep/__main__.py hook claude" }] }
+    ],
+    "StopFailure": [
+      { "hooks": [{ "type": "command", "command": "python -S /abs/path/to/conso-beep/conso_beep/__main__.py hook claude" }] }
+    ],
+    "Notification": [
       {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/abs/path/to/conso-beep --clear"
-          }
-        ]
+        "matcher": "permission_prompt|auth_success|elicitation_dialog",
+        "hooks": [{ "type": "command", "command": "python -S /abs/path/to/conso-beep/conso_beep/__main__.py hook claude" }]
       }
     ]
   }
