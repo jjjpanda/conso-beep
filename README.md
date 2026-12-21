@@ -1,6 +1,6 @@
 # conso-beep
 
-Room-aware chimes for CLI agents. Run `conso-beep --help` for flags.
+Room-aware chimes for CLI agents. Run `conso-beep --help` for flags, or see [examples/usage.sh](examples/usage.sh).
 
 ## Install
 
@@ -8,30 +8,30 @@ Python 3.10+: `pip install -e .`
 
 X11 needs `libXss.so.1` and `libXinerama.so.1`.
 
-## Use
+## Hooks
 
-- [examples/usage.sh](examples/usage.sh): CLI calls.
-- [examples/claude-settings.json](examples/claude-settings.json): Claude Code hooks. Each runs `python -S /path/to/conso-beep/conso_beep/__main__.py hook claude`.
-- `agy`: point `PreInvocation`, `PreToolUse`, `PostToolUse` and `Stop` at `python -S /path/to/conso-beep/conso_beep/__main__.py hook antigravity` (prints `{"decision": "allow"}` on `PreToolUse` and `Stop`, `{}` otherwise). For permission beeps, pipe the status line JSON to `... hook antigravity-status`; both share per-conversation markers in `<tempdir>/conso-beep-<user>/agy-<name>`.
-- Codex: point `UserPromptSubmit`, `PermissionRequest`, `PostToolUse` and `Stop` at `... hook codex`.
-- OpenCode V2: wrap [opencode.js](opencode.js) in a TUI plugin with `import { Plugin } from "@opencode/plugin/tui"`, `import { plugin } from "file:///path/to/conso-beep/opencode.js"` and `export default Plugin.define(plugin)`. Set `CONSO_BEEP_PYTHON` to pick the Python.
-- Hooks may miss your venv, so use a full Python path.
+Run `python -S /path/to/conso-beep/conso_beep/__main__.py hook <name>`. Use a full Python path if hooks miss your venv.
 
-A daemon on port `47392` plays beeps and serves a dashboard.
+| Harness | Command | Events |
+| --- | --- | --- |
+| Claude Code | `hook claude` | See [examples/claude-settings.json](examples/claude-settings.json) |
+| `agy` | `hook antigravity` | `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop` |
+| `agy` status | `hook antigravity-status` | Pipe status JSON for permission beeps |
+| Codex | `hook codex` | `UserPromptSubmit`, `PermissionRequest`, `PostToolUse`, `Stop` |
 
-Notes are `semitones,vol,beats`. Beats is the gap to the next note, like `1/8` or `0.125`, at 96 BPM. When `--auto-key` or `--mic` hears music, the daemon follows the room's tempo, folded by octaves into 72-128 BPM.
+OpenCode V2: wrap [opencode.js](opencode.js) with `Plugin.define(plugin)` from `@opencode/plugin/tui`. Set `CONSO_BEEP_PYTHON` to choose Python.
 
 ## Features
 
-- `--mic` matches the room's key, or plays the default root over speech. Volume tracks room noise.
-- Chimes pan toward your terminal's screen. Other desktops sound muffled.
-- `--wait-idle` waits for a typing pause, 5s at most.
-- `--clear` drops queued beeps. Run it when a prompt is sent.
-- Use the same `--session ID` for playback and clearing to give each tab its own queue within a terminal.
-- `--cooldown` sets how long a beep waits before it plays. A clear in that time cancels it. The default is 10s.
+- Daemon on port `47392` plays beeps and serves a dashboard.
+- Notes are `semitones,vol,beats` at 96 BPM; `--auto-key` and `--mic` follow music into 72–128 BPM.
+- `--mic` matches the room's key and volume, or uses the default root over speech.
+- Chimes pan to your terminal's screen and muffle on other desktops.
+- `--wait-idle` waits up to 5s for a typing pause.
+- `--cooldown` delays playback (default 10s); `--clear` cancels queued beeps per `--session ID`.
 
 ## Privacy
 
-- `--mic` keeps 30s of audio in memory. It is never saved or sent.
+- `--mic` keeps 30s of audio in memory only.
 - macOS needs Screen Recording and Accessibility.
-- Wayland `--wait-idle` needs the `input` group. Key data is thrown away.
+- Wayland `--wait-idle` needs the `input` group; key data is discarded.
