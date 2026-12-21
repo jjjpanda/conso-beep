@@ -53,7 +53,8 @@ def antigravity(payload: dict) -> tuple[list[list[str]], dict | None]:
         rearm(payload)
         if asks:
             return [CLEAR], {}
-        return ([play("tool-fail")] if payload.get("error") else []), {}
+        cleared = [clear("permission"), clear("done")]
+        return cleared + ([play("tool-fail")] if payload.get("error") else []), {}
     if event == "Stop":
         reason = payload.get("terminationReason", "")
         if reason in AGY_FAILURES or payload.get("error"):

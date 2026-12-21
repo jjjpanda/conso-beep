@@ -58,13 +58,14 @@ class TestAntigravityHook(unittest.TestCase):
     def test_events_map_to_beeps(self):
         allow = {"decision": "allow"}
         ask = {"toolCall": {"name": "ask_question"}}
+        cleared = [["--clear", "--melody", "permission"], ["--clear", "--melody", "done"]]
         cases = [
             ({"hookEventName": "PreInvocation", "invocationNum": 0}, [["--clear"]], {}),
             ({"hookEventName": "PreInvocation", "invocationNum": 2}, [["--clear", "--melody", "done"]], {}),
             ({"hookEventName": "PreToolUse"} | ask, [["--mic", "--melody", "question"]], allow),
             ({"hookEventName": "PostToolUse", "error": "x"} | ask, [["--clear"]], {}),
-            ({"hookEventName": "PostToolUse", "error": "x"}, [["--mic", "--melody", "tool-fail"]], {}),
-            ({"hookEventName": "PostToolUse"}, [], {}),
+            ({"hookEventName": "PostToolUse", "error": "x"}, [*cleared, ["--mic", "--melody", "tool-fail"]], {}),
+            ({"hookEventName": "PostToolUse"}, cleared, {}),
             ({"hookEventName": "Stop", "terminationReason": "ERROR"}, [["--mic", "--melody", "fail"]], allow),
             ({"hookEventName": "Stop", "terminationReason": "USER_CANCELED"}, [["--clear"]], allow),
             ({"hookEventName": "Stop", "fullyIdle": False}, [], allow),
