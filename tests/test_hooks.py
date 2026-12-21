@@ -89,6 +89,17 @@ class TestAntigravityHook(unittest.TestCase):
             self.assertEqual(calls("antigravity-status", closed), (quiet, None))
             self.assertEqual(calls("antigravity-status", closed), ([], None))
 
+    def test_status_handles_missing_marker_during_read(self):
+        opened = {"conversation_id": "c1", "tool_confirmation_pending": True}
+        beep = [["--mic", "--melody", "permission"]]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(hooks.tempfile, "gettempdir", return_value=tmp):
+            with patch.object(hooks.Path, "read_text", side_effect=FileNotFoundError):
+                self.assertEqual(calls("antigravity-status", opened), (beep, None))
+            self.assertEqual(hooks.prompt_marker("c1").read_text(encoding="utf-8"), "open")
+            with patch.object(hooks.Path, "read_text", side_effect=FileNotFoundError):
+                self.assertEqual(calls("antigravity-status", {"conversation_id": "c1"}), ([], None))
+            self.assertFalse(hooks.prompt_marker("c1").exists())
+
     def test_main_prints_response_even_when_beep_fails(self):
         for error in (OSError("x"), SystemExit(1)):
             stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"hookEventName": "Stop"}).encode()))

@@ -80,7 +80,10 @@ def rearm(payload: dict) -> None:
 
 def antigravity_status(payload: dict) -> tuple[list[list[str]], dict | None]:
     marker = prompt_marker(payload.get("conversation_id"))
-    state = marker.read_text(encoding="utf-8") if marker.exists() else ""
+    try:
+        state = marker.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        state = ""
     if payload.get("tool_confirmation_pending"):
         if state == "open":
             return [], None
