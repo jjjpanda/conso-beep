@@ -73,8 +73,9 @@ class TestEvent(unittest.TestCase):
     def test_script_exits_zero_without_site_packages(self):
         env = os.environ | {"CONSO_BEEP_PORT": "1"}
         for data in (b"{bad", b'{"event": "answered", "clears": ["done"]}'):
-            done = subprocess.run([sys.executable, "-S", str(MAIN), "event"], input=data, env=env, timeout=30)
-            self.assertEqual(done.returncode, 0)
+            command = [sys.executable, "-S", str(MAIN), "event"]
+            done = subprocess.run(command, input=data, env=env, capture_output=True, timeout=30)
+            self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_every_melody_exists(self):
         self.assertLessEqual(set(event.MELODY_OF.values()), set(MELODIES))
