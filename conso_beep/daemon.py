@@ -13,11 +13,11 @@ import time
 from collections import deque
 from typing import Any, cast
 
-from . import __version__, haptics, hostwin, mic, room, synth
+from . import __version__, haptics, mic, room, synth
 from .constants import DAEMON_PORT
 from .input_idle import INPUT_IDLE_S, idle_seconds, wait_for_idle
 from .input_idle import close as close_idle
-from .request import MELODIES, PlayRequest, parse_lineage, parse_note, parse_session
+from .request import MELODIES, PlayRequest, parse_note, parse_session
 
 DAEMON_IDLE_S = 600
 DEFAULT_COOLDOWN_S = 10.0
@@ -65,23 +65,11 @@ class _Daemon:
     def _waiting_locked(self, session):
         return [r for r in self.waiting if r.session == session and not r.started and not r.superseded]
 
-    def _apply_supersede_locked(self, request, held, anchors):
-        chain = request.lineage or []
-        for older, anchor in zip(held, anchors, strict=True):
-            if not older.started and anchor is not None and anchor in chain:
+    def _drop_locked(self, session, phase, melodies=None):
+        for older in self._waiting_locked(session):
+            if melodies is None or self.melody_by_notes.get(tuple(older.notes)) in melodies:
                 older.superseded = True
-                older.phase = "replaced" if request.notes else "cleared"
-
-    def supersede(self, request, melody=None):
-        with self.state_lock:
-            held = self._waiting_locked(request.session)
-        if melody is not None:
-            held = [r for r in held if self.melody_by_notes.get(tuple(r.notes)) == melody]
-        anchors = hostwin.anchors([older.lineage or [] for older in held]) if held and request.lineage else []
-        if not anchors:
-            return
-        with self.state_lock:
-            self._apply_supersede_locked(request, held, anchors)
+                older.phase = phase
 
     def cooldown_left(self, request):
         delay = DEFAULT_COOLDOWN_S if request.cooldown is None else request.cooldown
@@ -99,14 +87,11 @@ class _Daemon:
         request.superseded = False
         request.started = False
         with self.state_lock:
-            held = self._waiting_locked(request.session)
-            request.queued_at = time.monotonic()
-        anchors = hostwin.anchors([older.lineage or [] for older in held]) if held and request.lineage else []
-        with self.state_lock:
             if self.stop_event.is_set():
                 return False
-            if anchors:
-                self._apply_supersede_locked(request, held, anchors)
+            request.queued_at = time.monotonic()
+            if request.session is not None:
+                self._drop_locked(request.session, "replaced")
             self.waiting.append(request)
             self.log.append(request)
             self.activity["ts"] = request.queued_at
@@ -273,7 +258,6 @@ class _Daemon:
             "melody": self.melody_by_notes.get(tuple(r.notes)) or f"{len(r.notes)} notes",
             "session": r.session,
             "folder": pathlib.PurePath(r.cwd).name if r.cwd else None,
-            "pid": (r.lineage or [None])[0],
             "status": r.phase,
             "ago_s": round(now - r.queued_at, 1),
             "starts_in_s": round(self.cooldown_left(r), 1) if r.phase == "waiting" else None,
@@ -340,15 +324,16 @@ class _Daemon:
         if body.get("version", __version__) != __version__:
             return _version_mismatch()
         try:
-            lineage = parse_lineage(body.get("lineage"))
             session = parse_session(body["session"]) if "session" in body else None
         except ValueError as e:
             return 400, {"error": str(e)}
-        melody = body.get("melody")
-        if melody is not None and (not isinstance(melody, str) or melody not in self.melodies):
+        melodies = body.get("melodies")
+        if melodies is not None and (
+            not isinstance(melodies, list) or any(name not in list(self.melodies) for name in melodies)
+        ):
             return 400, {"error": "unknown melody"}
-        if lineage:
-            self.supersede(PlayRequest(notes=[], lineage=lineage, session=session), melody)
+        with self.state_lock:
+            self._drop_locked(session, "cleared", melodies)
         return 200, {"ok": True}
 
     @staticmethod

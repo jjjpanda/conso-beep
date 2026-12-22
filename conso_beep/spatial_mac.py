@@ -1,5 +1,5 @@
-from . import hostwin, macos
-from .spatial import BACKGROUND_MUFFLE
+from . import macos
+from .spatial import BACKGROUND_MUFFLE, monitor_of, place
 
 MIN_WINDOW_PX = 50
 TAB_SPREAD = 0.4
@@ -25,29 +25,17 @@ def _anchor_window(window, windows):
     return window, spaces, True
 
 
-def detect(cwd, parents=None, lineage=None, term=None):
+def detect(target):
     windows = [w for w in macos.window_list() if _is_app_window(w)]
-    entries = [
-        (
-            w["kCGWindowNumber"],
-            w.get("kCGWindowOwnerPID", 0),
-            w.get("kCGWindowOwnerName", ""),
-            w.get("kCGWindowName", ""),
-        )
-        for w in windows
-    ]
-    wid = hostwin.find_host(entries, cwd, parents=parents, lineage=lineage, term=term)
-    if wid is None:
+    window = next((w for w in windows if w["kCGWindowNumber"] == target), None)
+    if window is None:
         return (0.0, 0.0, 0, "no window")
-
-    window = next(w for w in windows if w["kCGWindowNumber"] == wid)
     anchor, spaces, background = _anchor_window(window, windows)
     bounds = anchor["kCGWindowBounds"]
     rect = (bounds["X"], bounds["Y"], bounds["X"] + bounds["Width"], bounds["Y"] + bounds["Height"])
     monitors = macos.displays()
-    target = hostwin.monitor_of(monitors, rect)
     delta, on_current = space_delta(macos.managed_spaces(), spaces)
-    pan, muffle, ticks, label = hostwin.place(monitors, target, delta, on_current)
+    pan, muffle, ticks, label = place(monitors, monitor_of(monitors, rect), delta, on_current)
     if background and on_current is not False:
         muffle, ticks, label = BACKGROUND_MUFFLE, 1, "background tab"
     title = window.get("kCGWindowName", "")

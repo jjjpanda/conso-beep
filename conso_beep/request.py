@@ -40,11 +40,9 @@ _PAYLOAD_FIELDS = (
     "muffle",
     "ticks",
     "cooldown",
-    "lineage",
     "session",
     "cwd",
-    "term",
-    "console_hwnd",
+    "window",
 )
 
 
@@ -229,18 +227,10 @@ def parse_session(value: object) -> str:
     return value
 
 
-def parse_lineage(raw_lineage: object) -> list[int] | None:
-    if raw_lineage is None:
-        return None
-    if not isinstance(raw_lineage, list):
-        raise ValueError("lineage must be a list of PIDs")
-    lineage: list[int] = []
-    for pid in raw_lineage:
-        pid_int = _check_int(pid, "lineage pid")
-        if not 1 < pid_int < 2**31:
-            raise ValueError(f"invalid lineage pid: {pid!r}")
-        lineage.append(pid_int)
-    return lineage
+def parse_window(value: object) -> int | str | None:
+    if value is None or (isinstance(value, (int, str)) and not isinstance(value, bool)):
+        return value
+    raise ValueError("window must be a number or a string")
 
 
 @dataclass
@@ -258,11 +248,9 @@ class PlayRequest:
     ticks: int | None = None
     wait_idle: bool = False
     cooldown: float | None = None
-    lineage: list[int] | None = None
     session: str | None = None
     cwd: str | None = None
-    term: str | None = None
-    console_hwnd: int | None = None
+    window: int | str | None = None
     verbose: bool = False
     queued_at: float = 0.0
     superseded: bool = False
@@ -336,18 +324,10 @@ class PlayRequest:
         cooldown = (
             _check_clamped_float(body["cooldown"], 0.0, 60.0, "cooldown") if body.get("cooldown") is not None else None
         )
-        lineage = parse_lineage(body.get("lineage"))
 
         cwd = body.get("cwd")
         if cwd is not None and not isinstance(cwd, str):
             raise ValueError("cwd must be a string")
-        term = body.get("term")
-        if term is not None and not isinstance(term, str):
-            raise ValueError("term must be a string")
-        console_hwnd = (
-            _check_int(body["console_hwnd"], "console_hwnd") if body.get("console_hwnd") is not None else None
-        )
-
         return cls(
             notes=notes,
             root=root,
@@ -362,9 +342,7 @@ class PlayRequest:
             ticks=ticks,
             wait_idle=wait_idle,
             cooldown=cooldown,
-            lineage=lineage,
             session=parse_session(body["session"]) if "session" in body else None,
             cwd=cwd,
-            term=term,
-            console_hwnd=console_hwnd,
+            window=parse_window(body.get("window")),
         )
