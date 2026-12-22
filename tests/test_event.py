@@ -64,6 +64,18 @@ class TestEvent(unittest.TestCase):
         [(_path, payload, port)] = self.run_event(BASE | {"event": "done"}, "--port", "2", "--volume", "0.1")
         self.assertEqual((port, payload["volume"]), (2, 0.1))
 
+    def test_root_flags_replace_the_default_mic(self):
+        for argv, expected in (
+            (["--root", "440"], (440.0, None, None, None)),
+            (["--auto-key"], (None, beep.DEFAULT_AUTO_KEY_SECONDS, None, None)),
+            (["--avoid-speech"], (None, None, beep.DEFAULT_AVOID_SPEECH_SECONDS, None)),
+            (["--mic", "5"], (None, None, None, 5.0)),
+        ):
+            with self.subTest(argv=argv):
+                [(_path, payload, _port)] = self.run_event(BASE | {"event": "done"}, *argv)
+                request = PlayRequest.from_payload(payload)
+                self.assertEqual((request.root, request.auto_key, request.avoid_speech, request.mic), expected)
+
     def test_unknown_and_bad_input_do_nothing(self):
         for data in ({"event": "new"}, {"event": ["done"]}, {}, [], 5, b"", b"{bad", b"\xff"):
             with self.subTest(data=data):

@@ -2,6 +2,7 @@ import json
 import sys
 
 from . import beep
+from .request import DEFAULT_MIC_SECONDS
 
 MELODY_OF = {
     "permission": "permission",
@@ -31,7 +32,9 @@ def handle(event: dict, argv: list[str]) -> None:
         if melodies:
             beep.clear(session_key(event), melodies, beep.resolve_port(parser.parse_args(argv), parser))
     elif isinstance(name, str) and name in MELODY_OF:
-        args = parser.parse_args([*argv, "--mic", f"--session={session_key(event)}"])
+        args = parser.parse_args([*argv, f"--session={session_key(event)}"])
+        if (args.root, args.auto_key, args.avoid_speech, args.mic) == (None,) * 4:
+            args.mic = DEFAULT_MIC_SECONDS
         args.window = window_of(event)
         args.cwd = event["cwd"] if isinstance(event.get("cwd"), str) else None
         beep.dispatch_play(args, beep.melody_notes(MELODY_OF[name]), port=beep.resolve_port(args, parser))

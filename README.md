@@ -17,7 +17,7 @@ agent-events turns agent hooks into events. Add this to `~/.agents/agent-events.
 run = ["/path/to/python", "-S", "/path/to/conso-beep/conso_beep/__main__.py", "event"]
 ```
 
-`event` reads one event on stdin. It also takes flags such as `--volume` and `--cooldown`.
+`event` reads one event on stdin. It also takes flags such as `--volume` and `--cooldown`. Alerts use `--mic` unless you pass `--root`, `--auto-key` or `--avoid-speech`; pass `--root C5` to keep the mic off.
 
 ## Features
 
