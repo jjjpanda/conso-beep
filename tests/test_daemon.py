@@ -46,10 +46,8 @@ class TestRequestParsing(unittest.TestCase):
                 "ticks": 1,
                 "wait_idle": True,
                 "cooldown": 2.5,
-                "lineage": [100, 50],
                 "cwd": "/tmp/proj",
-                "term": "vscode",
-                "console_hwnd": 123,
+                "window": 123,
             }
         )
         self.assertEqual(cli_req.notes, [(0.0, 0.9, 0.25), (-3.0, 0.5, 0.5)])
@@ -60,10 +58,8 @@ class TestRequestParsing(unittest.TestCase):
         self.assertEqual(cli_req.ticks, 1)
         self.assertTrue(cli_req.wait_idle)
         self.assertEqual(cli_req.cooldown, 2.5)
-        self.assertEqual(cli_req.lineage, [100, 50])
         self.assertEqual(cli_req.cwd, "/tmp/proj")
-        self.assertEqual(cli_req.term, "vscode")
-        self.assertEqual(cli_req.console_hwnd, 123)
+        self.assertEqual(cli_req.window, 123)
 
         melody_req = PlayRequest.from_payload({"melody": "done", "timbre": "auto"})
         self.assertEqual(melody_req.notes, [request.parse_note(m) for m in MELODIES["done"]])
@@ -89,11 +85,11 @@ class TestRequestParsing(unittest.TestCase):
             {"notes": [[0, 0.9, 0.25]], "muffle": False},
             {"notes": [[0, 0.9, 0.25]], "cooldown": True},
             {"notes": [[0, 0.9, 0.25]], "mic": True},
-            {"notes": [[0, 0.9, 0.25]], "console_hwnd": False},
+            {"notes": [[0, 0.9, 0.25]], "window": False},
             {"notes": [[True, 0.5, 0.5]]},
             {"notes": [[0, 0.9, 17]]},
             {"notes": "0,0.9,1/0"},
-            {"notes": [[0, 0.9, 0.25]], "lineage": [True]},
+            {"notes": [[0, 0.9, 0.25]], "window": 1.5},
             {"notes": [[0, 0.9, 0.25]], "volume": 1.5},
             {"notes": [[0, 0.9, 0.25]], "pan": -1.1},
             {"notes": [[0, 0.9, 0.25]], "muffle": -0.1},
@@ -103,7 +99,6 @@ class TestRequestParsing(unittest.TestCase):
             {"notes": [[0, 0.9, 0.25]], "root": 25000},
             {"notes": [[0, 0.9, 0.25]], "mic": 0},
             {"notes": [[0, 0.9, 0.25]], "mic": 31},
-            {"notes": [[0, 0.9, 0.25]], "lineage": [1]},
             {"melody": "unknown-melody"},
             {"notes": [[0, 0.9, 0.25]], "root": 440, "mic": 2.0},
             {"notes": [[0, 0.9, 0.25]], "auto_key": 2.0, "avoid_speech": 1.0},
@@ -134,25 +129,33 @@ class TestDaemonLogic(unittest.TestCase):
 
     def test_sessions_isolate_queue_and_clear(self):
         d = daemon._Daemon(None)
-        a, b, unscoped, newer = [
-            PlayRequest(notes=[(0, 0.9, 0.25)], lineage=[100, 50], session=s) for s in ("a", "b", None, "a")
+        a, b, unscoped, unscoped_too, newer = [
+            PlayRequest(notes=[(0, 0.9, 0.25)], session=s) for s in ("a", "b", None, None, "a")
         ]
-        with patch.object(daemon.hostwin, "anchors", side_effect=lambda lines: [100] * len(lines)):
-            for req in (a, b, unscoped, newer):
-                d.enqueue(req)
-            self.assertTrue(a.superseded)
-            self.assertFalse(b.superseded)
-            self.assertFalse(unscoped.superseded)
-            self.assertEqual(d.clear({"lineage": [100], "session": "a"})[0], 200)
-            self.assertTrue(newer.superseded)
-            self.assertFalse(b.superseded)
-            self.assertFalse(unscoped.superseded)
-            self.assertEqual((a.phase, newer.phase, b.phase), ("replaced", "cleared", "waiting"))
+        for req in (a, b, unscoped, unscoped_too, newer):
+            d.enqueue(req)
+        self.assertEqual(
+            [r.phase for r in (a, b, unscoped, unscoped_too, newer)],
+            ["replaced", "waiting", "waiting", "waiting", "waiting"],
+        )
+        self.assertEqual(d.clear({"session": "a"}), (200, {"ok": True}))
+        self.assertEqual((newer.phase, b.phase, unscoped.phase), ("cleared", "waiting", "waiting"))
+        self.assertEqual(d.clear({})[0], 200)
+        self.assertEqual((b.phase, unscoped.phase, unscoped_too.phase), ("waiting", "cleared", "cleared"))
+        self.assertEqual(d.clear([])[0], 400)
+
+    def test_started_beep_is_not_dropped(self):
+        d = daemon._Daemon(None)
+        playing = PlayRequest(notes=[(0, 0.9, 0.25)], session="a")
+        d.enqueue(playing)
+        playing.started = True
+        d.clear({"session": "a"})
+        self.assertFalse(playing.superseded)
 
     def test_status_logs_beeps_newest_first(self):
         d = daemon._Daemon(None)
         notes = [request.parse_note(t) for t in MELODIES["done"]]
-        d.enqueue(PlayRequest(notes=notes, lineage=[100, 50], session="a", cwd="/work/proj"))
+        d.enqueue(PlayRequest(notes=notes, session="a", cwd="/work/proj"))
         d.enqueue_dashboard(PlayRequest(notes=[(4, 0.9, 0.25)]))
         with patch.object(daemon, "idle_seconds", return_value=None):
             log = d.status()["log"]
@@ -173,72 +176,29 @@ class TestDaemonLogic(unittest.TestCase):
                 self.assertEqual(d.clear({"session": session})[0], 400)
                 self.assertEqual(d.play({"session": session, "melody": "done"})[0], 400)
 
-    def test_supersede_and_enqueue(self):
-        d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
-        r1 = PlayRequest(notes=[(0, 0.9, 0.25)], lineage=[100, 50])
-        r2 = PlayRequest(notes=[(4, 0.9, 0.25)], lineage=[200, 50])
-        r3 = PlayRequest(notes=[(7, 0.9, 0.25)], lineage=[300, 50])
-
-        with patch("conso_beep.daemon.hostwin.anchors", return_value=[50]):
-            d.enqueue(r1)
-            self.assertEqual(len(d.waiting), 1)
-            self.assertEqual(d.activity["pending"], 1)
-            r1.queued_at -= 9
-            d.enqueue(r2)
-
-        self.assertTrue(r1.superseded)
-        self.assertFalse(r2.superseded)
-        self.assertGreater(r2.queued_at, r1.queued_at + 8)
-        self.assertEqual(d.activity["pending"], 2)
-
-        r2.started = True
-        with patch("conso_beep.daemon.hostwin.anchors", return_value=[50]):
-            d.supersede(r3)
-        self.assertFalse(r2.superseded)
-
-        r2.started = False
-        with patch("conso_beep.daemon.hostwin.anchors", return_value=[999]):
-            d.supersede(r3)
-        self.assertFalse(r2.superseded)
-
-    def test_clear_only_named_melody(self):
+    def test_clear_only_named_melodies(self):
         d = daemon._Daemon(None)
         perm, fail = (
-            PlayRequest(notes=[request.parse_note(t) for t in MELODIES[m]], lineage=[100, 50])
+            PlayRequest(notes=[request.parse_note(t) for t in MELODIES[m]], session="a")
             for m in ("permission", "tool-fail")
         )
         d.waiting.extend([perm, fail])
-        with patch.object(daemon.hostwin, "anchors", side_effect=lambda lines: [50] * len(lines)):
-            self.assertEqual(d.clear({"lineage": [300, 50], "melody": "permission"})[0], 200)
+        self.assertEqual(d.clear({"session": "a", "melodies": ["permission", "done"]})[0], 200)
         self.assertEqual((perm.phase, fail.phase), ("cleared", "waiting"))
-        self.assertEqual(d.clear({"lineage": [300, 50], "melody": "nope"})[0], 400)
-        self.assertEqual(d.clear({"lineage": [300, 50], "melody": "permission", "version": "0.0.0"})[0], 409)
+        for bad in (["nope"], [["done"]], "tool-fail"):
+            self.assertEqual(d.clear({"session": "a", "melodies": bad})[0], 400)
+        self.assertEqual(d.clear({"session": "a", "version": "0.0.0"})[0], 409)
         self.assertEqual(fail.phase, "waiting")
-
-    def test_clear_supersedes_same_session(self):
-        d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
-        r1 = PlayRequest(notes=[(0, 0.9, 0.25)], lineage=[100, 50])
-        with patch("conso_beep.daemon.hostwin.anchors", return_value=[50]):
-            d.enqueue(r1)
-            self.assertEqual(d.clear({"lineage": [300, 77]}), (200, {"ok": True}))
-            self.assertFalse(r1.superseded)
-        with patch("conso_beep.daemon.hostwin.anchors", return_value=[50]):
-            self.assertEqual(d.clear({"lineage": [300, 50]}), (200, {"ok": True}))
-        self.assertTrue(r1.superseded)
-        self.assertEqual(d.clear({})[0], 200)
-        self.assertEqual(d.clear({"lineage": ["x"]})[0], 400)
-        self.assertEqual(d.clear([])[0], 400)
 
     def test_cooldown_delays_each_beep(self):
         d = daemon._Daemon(lambda _req: (0.0, 0.0, 0))
-        delayed = PlayRequest(notes=[(0, 0.9, 0.25)], lineage=[100, 50], cooldown=5.0)
+        delayed = PlayRequest(notes=[(0, 0.9, 0.25)], session="a", cooldown=5.0)
         instant = PlayRequest(notes=[(0, 0.9, 0.25)], cooldown=0.0)
         d.enqueue(delayed)
         d.enqueue(instant)
         self.assertGreater(d.cooldown_left(delayed), 4.0)
         self.assertEqual(d.cooldown_left(instant), 0.0)
-        with patch("conso_beep.daemon.hostwin.anchors", side_effect=lambda lines: [50] * len(lines)):
-            d.clear({"lineage": [300, 50]})
+        d.clear({"session": "a"})
         with patch("conso_beep.daemon.synth.play_notes") as play_mock:
             d.play_request(delayed)
         play_mock.assert_not_called()
@@ -394,20 +354,25 @@ class TestEntryPoint(unittest.TestCase):
         with (
             patch.object(beep, "http_post_json", return_value=(409, {})) as post,
             patch.object(beep, "spawn_detached") as spawn,
-            patch.object(beep, "lineage", return_value=[100]),
         ):
             beep.main(["--session", "tab", "--melody", "done"])
             self.assertEqual(post.call_args.args[1]["session"], "tab")
             initial = spawn.call_args.kwargs["init_payload"]
             self.assertEqual(PlayRequest.from_payload(initial).session, "tab")
             beep.main(["--session", "tab", "--clear"])
-            self.assertEqual(
-                post.call_args.args, ("/api/clear", {"lineage": [100], "version": __version__, "session": "tab"})
-            )
+            self.assertEqual(post.call_args.args, ("/api/clear", {"session": "tab", "version": __version__}))
             beep.main(["--clear", "--melody", "permission"])
-            self.assertEqual(
-                post.call_args.args, ("/api/clear", {"lineage": [100], "version": __version__, "melody": "permission"})
-            )
+            self.assertEqual(post.call_args.args, ("/api/clear", {"melodies": ["permission"], "version": __version__}))
+
+    def test_beep_without_window_plays_centered(self):
+        with patch.object(beep, "send_to_daemon", return_value=True) as send:
+            beep.main(["--melody", "done"])
+            beep.main(["--melody", "done", "--pan", "-1"])
+        centered, panned = (call.args[0] for call in send.call_args_list)
+        with patch("conso_beep.spatial.detect_spatial") as detect:
+            self.assertEqual(beep.resolve_spatial(centered), (0.0, 0.0, 0))
+            self.assertEqual(beep.resolve_spatial(panned), (-1.0, 0.0, 0))
+        detect.assert_not_called()
 
     def test_verbose_dispatch_survives_deleted_cwd(self):
         with (

@@ -1,6 +1,3 @@
-import os
-import pathlib
-import re
 import sys
 import threading
 from collections.abc import Callable
@@ -51,49 +48,6 @@ def compute_monitor_pan(
     return (pan, target_col + 1, num_cols)
 
 
-def pick_best_window(
-    candidates: list[tuple[int, str]],
-    cwd: str | pathlib.Path | None,
-) -> int | None:
-    if len(candidates) == 1:
-        return candidates[0][0]
-    if not candidates or not cwd:
-        return None
-
-    components: list[str] = []
-    cur = pathlib.Path(os.path.abspath(str(cwd)))
-    for _ in range(4):
-        if cur.name:
-            components.append(cur.name.lower())
-        parent = cur.parent
-        if parent == cur:
-            break
-        cur = parent
-
-    best_hwnd = None
-    best_score = 0
-
-    for hwnd, title in candidates:
-        segments = [
-            re.sub(r"(?:\s*(?:\(Workspace\)|\[[^\]]+\]))+$", "", seg, flags=re.I).strip().lower()
-            for seg in re.split(r" - | \u2014 ", title)
-        ]
-        title_lower = title.lower()
-        win_score = 0
-        for d, comp in enumerate(components):
-            if comp in segments:
-                win_score = max(win_score, 100 - d)
-            elif len(comp) >= 2 and re.search(rf"(?<![a-z0-9_]){re.escape(comp)}(?![a-z0-9_])", title_lower):
-                win_score = max(win_score, 50 - d)
-        if win_score > best_score:
-            best_score = win_score
-            best_hwnd = hwnd
-        elif win_score and win_score == best_score:
-            best_hwnd = None
-
-    return best_hwnd
-
-
 def resolve_spatial_values(
     monitor_pan: float,
     desktop_delta: int | None,
@@ -107,6 +61,27 @@ def resolve_spatial_values(
             return (pan, muffle, min(MAX_TICKS, abs(desktop_delta)), f"desktop {desktop_delta:+d}")
         return (monitor_pan, BACKGROUND_MUFFLE, 1, "other desktop")
     return (monitor_pan, 0.0, 0, mon_label)
+
+
+def monitor_of(monitors, rect):
+    def overlap(m):
+        _id, left, top, right, bottom = m
+        return max(0, min(right, rect[2]) - max(left, rect[0])) * max(0, min(bottom, rect[3]) - max(top, rect[1]))
+
+    def distance(m):
+        _id, left, top, right, bottom = m
+        x, y = (rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2
+        return max(left - x, 0, x - right) ** 2 + max(top - y, 0, y - bottom) ** 2
+
+    best = max(monitors, key=overlap, default=None)
+    if best and not overlap(best):
+        best = min(monitors, key=distance)
+    return best[0] if best else None
+
+
+def place(monitors, target, delta, on_current):
+    pan, col, total = compute_monitor_pan(monitors, target)
+    return resolve_spatial_values(pan, delta, on_current, f"monitor {col}/{total}")
 
 
 _SpatialResult = tuple[float, float, int, str]
@@ -177,41 +152,20 @@ class _SpatialWorker:
 _worker = _SpatialWorker()
 
 
-def detect_spatial(
-    cwd: str | pathlib.Path | None = None,
-    parents: dict[int, int] | None = None,
-    lineage: list[int] | None = None,
-    term: str | None = None,
-    console_hwnd: int | None = None,
-) -> _SpatialResult:
-    try:
-        target_cwd = cwd or os.getcwd()
-    except OSError:
-        return (0.0, 0.0, 0, "fallback")
-    return _worker.run(
-        lambda: _detect(target_cwd, parents=parents, lineage=lineage, term=term, console_hwnd=console_hwnd),
-        DETECT_TIMEOUT_S,
-    )
+def detect_spatial(window: int | str) -> _SpatialResult:
+    return _worker.run(lambda: _detect(window), DETECT_TIMEOUT_S)
 
 
-def _detect(
-    cwd: str | pathlib.Path,
-    parents: dict[int, int] | None = None,
-    lineage: list[int] | None = None,
-    term: str | None = None,
-    console_hwnd: int | None = None,
-) -> tuple[float, float, int, str]:
+def _detect(window: int | str) -> _SpatialResult:
     try:
         if sys.platform == "win32":
             from . import spatial_win as backend
-
-            return backend.detect(cwd, parents=parents, lineage=lineage, term=term, console_hwnd=console_hwnd)
-        if sys.platform == "darwin":
+        elif sys.platform == "darwin":
             from . import spatial_mac as backend
         elif sys.platform.startswith("linux"):
             from . import spatial_linux as backend
         else:
             return (0.0, 0.0, 0, "unsupported")
-        return backend.detect(cwd, parents=parents, lineage=lineage, term=term)
+        return backend.detect(window)
     except Exception:
         return (0.0, 0.0, 0, "fallback")

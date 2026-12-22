@@ -4,7 +4,7 @@ import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
-from conso_beep import hostwin, spatial, spatial_linux, spatial_mac, spatial_win, x11
+from conso_beep import spatial, spatial_linux, spatial_mac, spatial_win, x11
 from conso_beep.constants import MAX_TICKS
 
 
@@ -45,20 +45,6 @@ class TestComputeMonitorPan(unittest.TestCase):
         self.assertEqual(spatial.compute_monitor_pan(stacked_plus_right, 3), (spatial.MONITOR_PAN_WIDTH, 2, 2))
 
 
-class TestPickBestWindow(unittest.TestCase):
-    def test_single_and_empty_candidates(self):
-        self.assertEqual(spatial.pick_best_window([(42, "shell")], None), 42)
-        self.assertIsNone(spatial.pick_best_window([], "/home/user/conso-beep"))
-        self.assertIsNone(spatial.pick_best_window([(1, "a"), (2, "b")], None))
-
-    def test_cwd_segment_match_and_tie(self):
-        candidates = [(1, "other - bash"), (2, "conso-beep (Workspace) - Visual Studio Code")]
-        self.assertEqual(spatial.pick_best_window(candidates, "/home/user/projects/conso-beep"), 2)
-
-        tied = [(1, "conso-beep - Terminal"), (2, "conso-beep - Code")]
-        self.assertIsNone(spatial.pick_best_window(tied, "/home/user/projects/conso-beep"))
-
-
 class TestResolveSpatialValues(unittest.TestCase):
     def test_on_current_and_off_desktop(self):
         self.assertEqual(spatial.resolve_spatial_values(0.3, 0, True, "monitor 2/2"), (0.3, 0.0, 0, "monitor 2/2"))
@@ -73,34 +59,6 @@ class TestResolveSpatialValues(unittest.TestCase):
         self.assertEqual(
             spatial.resolve_spatial_values(-0.6, None, False),
             (-0.6, spatial.BACKGROUND_MUFFLE, 1, "other desktop"),
-        )
-
-
-class TestHostwin(unittest.TestCase):
-    def test_ancestor_chain(self):
-        parents = {100: 50, 50: 10, 10: 1}
-        self.assertEqual(hostwin.ancestor_chain(100, parents), [100, 50, 10])
-        self.assertEqual(hostwin.ancestor_chain(10, {10: 20, 20: 10}), [10, 20])
-        self.assertEqual(hostwin.ancestor_chain(99, {}), [])
-
-    def test_find_host_lineage_hint_and_fallback(self):
-        windows = [
-            (1, 999, "Code", "other"),
-            (2, 50, "wezterm-gui", "work"),
-            (3, 888, "CASCADIA_HOSTING_WINDOW_CLASS", "PowerShell"),
-        ]
-        parents = {100: 50, 50: 1}
-        self.assertEqual(hostwin.find_host(windows, "/tmp/other", pid=100, parents=parents, term="vscode"), 2)
-
-        self.assertEqual(
-            hostwin.find_host(windows, "/tmp/conso-beep", lineage=[777], term="windows_terminal"),
-            3,
-        )
-
-        fallback_windows = [(10, 501, "customterm", "conso-beep"), (11, 502, "customterm", "notes")]
-        self.assertEqual(
-            hostwin.find_host(fallback_windows, "/tmp/conso-beep", lineage=[777], term="unknown_term"),
-            10,
         )
 
 
@@ -123,6 +81,33 @@ class TestSpatialBackends(unittest.TestCase):
         self.assertEqual(spatial_linux.sway_delta(("2", 2), focused, {"2"}), (0, True))
         self.assertEqual(spatial_linux.sway_delta(("4", 4), focused, set()), (3, False))
         self.assertEqual(spatial_linux.sway_delta(("scratch", -1), focused, set()), (None, False))
+
+    def test_hyprland_and_sway_find_the_window(self):
+        monitors = [
+            {"id": 0, "x": 0, "y": 0, "width": 1920, "height": 1080, "activeWorkspace": {"id": 1}, "focused": True},
+            {"id": 1, "x": 1920, "y": 0, "width": 1920, "height": 1080, "activeWorkspace": {"id": 2}},
+        ]
+        clients = [{"address": "0xab", "workspace": {"id": 2}, "monitor": 1}]
+        replies = {"clients": clients, "monitors": monitors}
+        with patch.object(spatial_linux, "_ipc", side_effect=lambda *command: replies[command[-1]]):
+            self.assertEqual(spatial_linux._hyprland("0xab")[:3], (spatial.MONITOR_PAN_WIDTH, 0.0, 0))
+            self.assertEqual(spatial_linux._hyprland(171)[3], "no window")
+
+        rect = {"x": 0, "y": 0, "width": 1920, "height": 1080}
+        space = {"type": "workspace", "name": "2", "num": 2, "nodes": [{"id": 5, "pid": 50}]}
+        replies = {
+            "get_tree": {"nodes": [{"type": "output", "name": "A", "nodes": [space]}]},
+            "get_outputs": [{"name": "A", "rect": rect, "active": True}],
+            "get_workspaces": [{"name": "1", "num": 1, "focused": True, "visible": True}],
+        }
+        with patch.object(spatial_linux, "_ipc", side_effect=lambda *command: replies[command[-1]]):
+            self.assertEqual(spatial_linux._sway(5)[3], "desktop +1")
+            self.assertEqual(spatial_linux._sway("0xab")[3], "no window")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_win_unknown_window_is_centered(self):
+        for window in ("0xab", 1):
+            self.assertEqual(spatial.detect_spatial(window), (0.0, 0.0, 0, "no window"))
 
     def test_mac_space_delta(self):
         displays = [
@@ -161,7 +146,7 @@ class TestSpatialDurability(unittest.TestCase):
                 patch.object(spatial, "DETECT_TIMEOUT_S", 0.05),
                 patch.object(spatial, "_detect", side_effect=slow_detect),
             ):
-                res1 = spatial.detect_spatial("/tmp/a")
+                res1 = spatial.detect_spatial(1)
                 self.assertEqual(res1, (0.0, 0.0, 0, "timeout"))
                 self.assertTrue(started.wait(timeout=1.0))
 
@@ -169,8 +154,8 @@ class TestSpatialDurability(unittest.TestCase):
                 patch.object(spatial, "_worker", worker),
                 patch.object(spatial, "_detect", side_effect=fast_detect),
             ):
-                res2 = spatial.detect_spatial("/tmp/b")
-                res3 = spatial.detect_spatial("/tmp/c")
+                res2 = spatial.detect_spatial(2)
+                res3 = spatial.detect_spatial(3)
                 self.assertEqual(res2, (-0.3, 0.0, 0, "fast"))
                 self.assertEqual(res3, (-0.3, 0.0, 0, "fast"))
                 self.assertEqual(len(fast_ids), 2)
@@ -187,7 +172,7 @@ class TestSpatialDurability(unittest.TestCase):
             patch.object(spatial, "_worker", worker),
             patch.object(spatial, "_detect", side_effect=fast_detect),
         ):
-            res4 = spatial.detect_spatial("/tmp/d")
+            res4 = spatial.detect_spatial(4)
             self.assertEqual(res4, (-0.3, 0.0, 0, "fast"))
 
         self.assertEqual(len(fast_ids), 3)
@@ -230,7 +215,7 @@ class TestSpatialDurability(unittest.TestCase):
                 patch.object(spatial, "DETECT_TIMEOUT_S", 0.05),
                 patch.object(spatial, "_detect", side_effect=hang1),
             ):
-                self.assertEqual(spatial.detect_spatial("/tmp/a"), (0.0, 0.0, 0, "timeout"))
+                self.assertEqual(spatial.detect_spatial(1), (0.0, 0.0, 0, "timeout"))
                 self.assertTrue(started1.wait(timeout=1.0))
 
             with (
@@ -238,7 +223,7 @@ class TestSpatialDurability(unittest.TestCase):
                 patch.object(spatial, "DETECT_TIMEOUT_S", 0.05),
                 patch.object(spatial, "_detect", side_effect=hang2),
             ):
-                self.assertEqual(spatial.detect_spatial("/tmp/b"), (0.0, 0.0, 0, "timeout"))
+                self.assertEqual(spatial.detect_spatial(2), (0.0, 0.0, 0, "timeout"))
                 self.assertTrue(started2.wait(timeout=1.0))
                 self.assertNotEqual(ids2[0], ids1[0])
 
@@ -247,7 +232,7 @@ class TestSpatialDurability(unittest.TestCase):
                 patch.object(spatial, "DETECT_TIMEOUT_S", 0.05),
                 patch.object(spatial, "_detect", side_effect=unexpected),
             ):
-                self.assertEqual(spatial.detect_spatial("/tmp/c"), (0.0, 0.0, 0, "timeout"))
+                self.assertEqual(spatial.detect_spatial(3), (0.0, 0.0, 0, "timeout"))
                 self.assertEqual(ids3, [])
 
             release2.set()
@@ -261,7 +246,7 @@ class TestSpatialDurability(unittest.TestCase):
                 patch.object(spatial, "_worker", worker),
                 patch.object(spatial, "_detect", side_effect=fast_detect),
             ):
-                self.assertEqual(spatial.detect_spatial("/tmp/d"), (-0.3, 0.0, 0, "fast"))
+                self.assertEqual(spatial.detect_spatial(4), (-0.3, 0.0, 0, "fast"))
                 self.assertEqual(len(ids4), 1)
                 self.assertNotEqual(ids4[0], ids1[0])
         finally:
@@ -289,12 +274,14 @@ class TestSpatialDurability(unittest.TestCase):
             patch("conso_beep.spatial_mac.macos.managed_spaces", return_value=[]),
             patch("conso_beep.spatial_mac.macos.tab_groups", return_value=[]),
         ):
-            pan, muffle, ticks, label = spatial_mac.detect("/tmp", lineage=[100])
+            pan, muffle, ticks, label = spatial_mac.detect(10)
+            closed = spatial_mac.detect(11)
 
         self.assertEqual(pan, spatial.MONITOR_PAN_WIDTH)
         self.assertEqual(muffle, 0.0)
         self.assertEqual(ticks, 0)
         self.assertNotIn("background tab", label)
+        self.assertEqual(closed, (0.0, 0.0, 0, "no window"))
 
     def test_xlib_calls_xinitthreads(self):
         fake_lib = MagicMock()

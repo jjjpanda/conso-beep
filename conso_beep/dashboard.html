@@ -510,7 +510,7 @@
     function showDetail(row) {
       $("detailBeep").textContent = row.melody + " · " + fixed(row.ago_s, 0) + "s ago";
       $("detailStatus").textContent = statusText(row);
-      $("detailWhere").textContent = [row.session, row.folder, row.pid && "PID " + row.pid].filter(Boolean).join(" · ") || "—";
+      $("detailWhere").textContent = [row.session, row.folder].filter(Boolean).join(" · ") || "—";
       $("detailSound").textContent = row.root_hz == null ? "—" :
         [fixed(row.root_hz, 0) + " Hz", "gain " + fixed(row.gain, 2), row.tone].join(" · ");
       $("detailRoom").textContent = row.room_db == null ? "—" : [
@@ -554,8 +554,8 @@
         status.firstChild.className = "status " + (STATUS_CLASS[row.status] || "muted");
         status.firstChild.textContent = capitalize(row.status);
         status.title = statusText(row);
-        where.textContent = row.session || row.folder || "—";
-        where.title = [row.session, row.folder, row.pid && "PID " + row.pid].filter(Boolean).join(", ");
+        where.textContent = row.folder || row.session || "—";
+        where.title = [row.session, row.folder].filter(Boolean).join(", ");
         pan.textContent = fixed(row.pan, 2);
         muffle.textContent = fixed(row.muffle, 2);
         ticks.textContent = row.ticks ?? "—";

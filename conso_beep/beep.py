@@ -100,20 +100,20 @@ def build_arg_parser():
         "--pan",
         type=parse_clamped_float(-1.0, 1.0, "--pan"),
         default=None,
-        help="stereo pan from -1.0 (left) to 1.0 (right); overrides auto-detection",
+        help="stereo pan from -1.0 (left) to 1.0 (right); default center, or the event's window",
     )
     parser.add_argument(
         "--muffle",
         type=parse_clamped_float(0.0, 1.0, "--muffle"),
         default=None,
-        help="muffle amount from 0.0 (clear) to 1.0 (behind a wall); overrides auto-detection",
+        help="muffle amount from 0.0 (clear) to 1.0 (behind a wall); default clear, or the event's window",
     )
     parser.add_argument(
         "--ticks",
         type=int,
         choices=range(MAX_TICKS + 1),
         default=None,
-        help="clicks before the melody (off-desktop or background-tab distance); overrides auto-detection",
+        help="clicks before the melody (off-desktop or background-tab distance); default 0, or the event's window",
     )
     parser.add_argument(
         "--default-root",
@@ -130,9 +130,9 @@ def build_arg_parser():
         default=None,
         help="volume from 0.0 to 1.0; overrides the default and mic-derived volume",
     )
-    parser.add_argument("--verbose", action="store_true", help="detect and log spatial settings to stderr")
+    parser.add_argument("--verbose", action="store_true", help="log spatial settings to stderr")
     parser.add_argument("--wait-idle", action="store_true", help="wait for a pause in typing before playing")
-    parser.add_argument("--session", type=parse_session, help="scope queue and clear within this terminal")
+    parser.add_argument("--session", type=parse_session, help="a new beep replaces a queued one from the same session")
     parser.add_argument(
         "--cooldown",
         type=parse_clamped_float(0.0, 60.0, "--cooldown"),
@@ -152,7 +152,7 @@ def build_arg_parser():
     parser.add_argument(
         "--clear",
         action="store_true",
-        help="drop queued beeps from this terminal session, e.g. on prompt submit; with --melody, only that melody",
+        help="drop queued beeps from --session, or those with no session; with --melody, only that melody",
     )
     parser.add_argument(
         "--port", type=parse_port, default=None, help=f"daemon port (default {DAEMON_PORT}, or CONSO_BEEP_PORT)"
@@ -165,21 +165,20 @@ def build_arg_parser():
         help="semitones from root (-48 to 48), snapped to the root's major scale; vol 0-1, 0 is a rest; "
         "beats until the next note (0-16, e.g. 1/8 or 0.125) at 96 BPM, or the room's tempo (daemon only) folded by octaves into 72-128 BPM; notes ring past it",
     )
+    parser.set_defaults(window=None, cwd=None)
     return parser
 
 
-def resolve_spatial(args, cwd=None):
-    if None in (args.pan, args.muffle, args.ticks):
+def melody_notes(melody):
+    return [parse_note(note) for note in MELODIES[melody]]
+
+
+def resolve_spatial(args):
+    pan, muffle, ticks, desc = 0.0, 0.0, 0, "no window" if args.window is None else "manual"
+    if args.window is not None and None in (args.pan, args.muffle, args.ticks):
         from . import spatial
 
-        pan, muffle, ticks, desc = spatial.detect_spatial(
-            cwd or getattr(args, "cwd", None),
-            lineage=getattr(args, "lineage", None),
-            term=getattr(args, "term", None),
-            console_hwnd=getattr(args, "console_hwnd", None),
-        )
-    else:
-        pan, muffle, ticks, desc = 0.0, 0.0, 0, "manual"
+        pan, muffle, ticks, desc = spatial.detect_spatial(args.window)
     pan = pan if args.pan is None else args.pan
     muffle = muffle if args.muffle is None else args.muffle
     ticks = ticks if args.ticks is None else args.ticks
@@ -225,12 +224,6 @@ def send_to_daemon(request: PlayRequest, port=DAEMON_PORT, strict=False):
     return status is None or not 400 <= status < 500
 
 
-def lineage():
-    from . import hostwin
-
-    return hostwin.lineage(os.getppid())
-
-
 def _safe_getcwd():
     try:
         return os.getcwd()
@@ -239,22 +232,7 @@ def _safe_getcwd():
 
 
 def build_request(args, placement=None, notes=None) -> PlayRequest:
-    cwd = None
-    term = None
-    console_hwnd = None
-    if placement is not None:
-        pan, muffle, ticks = placement
-    else:
-        pan, muffle, ticks = args.pan, args.muffle, args.ticks
-        if None in (pan, muffle, ticks):
-            from . import hostwin
-
-            cwd = _safe_getcwd()
-            term = hostwin.term_hint()
-            if sys.platform == "win32":
-                from . import spatial_win
-
-                console_hwnd = spatial_win.console_hwnd() or None
+    pan, muffle, ticks = (args.pan, args.muffle, args.ticks) if placement is None else placement
     return PlayRequest(
         notes=args.notes if notes is None else notes,
         root=args.root,
@@ -269,11 +247,9 @@ def build_request(args, placement=None, notes=None) -> PlayRequest:
         ticks=ticks,
         wait_idle=args.wait_idle,
         cooldown=args.cooldown,
-        lineage=lineage(),
         session=args.session,
-        cwd=cwd,
-        term=term,
-        console_hwnd=console_hwnd,
+        cwd=args.cwd or _safe_getcwd(),
+        window=args.window,
         verbose=args.verbose,
     )
 
@@ -327,19 +303,13 @@ def dispatch_play(args, notes, placement=None, port=DAEMON_PORT):
         )
 
 
-def _clear_daemon(args, parser, port):
-    if args.listen or args.sync or args.notes:
-        parser.error("--clear cannot be combined with --listen, --sync or notes")
+def clear(session=None, melodies=None, port=DAEMON_PORT):
+    payload = {"session": session, "melodies": melodies}
+    scope = {key: value for key, value in payload.items() if value is not None}
     try:
-        payload: dict = {"lineage": lineage(), "version": __version__}
-        if args.session is not None:
-            payload["session"] = args.session
-        if args.melody is not None:
-            payload["melody"] = args.melody
-        http_post_json("/api/clear", payload, port=port)
+        http_post_json("/api/clear", {**scope, "version": __version__}, port=port)
     except OSError:
         pass
-    return 0
 
 
 def _resolve_cli_placement(args):
@@ -357,11 +327,14 @@ def main(argv=None):
         parser.error("--listen cannot be combined with --sync")
     port = resolve_port(args, parser)
     if args.clear:
-        return _clear_daemon(args, parser, port)
+        if args.listen or args.sync or args.notes:
+            parser.error("--clear cannot be combined with --listen, --sync or notes")
+        clear(args.session, args.melody and [args.melody], port)
+        return 0
     if args.melody:
         if args.notes:
             parser.error("--melody cannot be combined with positional notes")
-        args.notes = [parse_note(m) for m in MELODIES[args.melody]]
+        args.notes = melody_notes(args.melody)
     if args.listen:
         from . import daemon
 

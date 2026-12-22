@@ -142,10 +142,6 @@ class Display:
         value, fmt = self._prop(win, name)
         return value if fmt == 32 and isinstance(value, list) else []
 
-    def text(self, win, name):
-        value, _fmt = self._prop(win, name)
-        return value.decode(errors="replace") if isinstance(value, bytes) else ""
-
     def rect(self, win):
         x, y, w, h = _int(), _int(), _uint(), _uint()
         ignored_ul, ignored_int, ignored_uint = _ul(), _int(), _uint()
