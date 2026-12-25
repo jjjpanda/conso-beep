@@ -56,9 +56,31 @@ class TestEvent(unittest.TestCase):
                 self.assertEqual(self.run_event(answered | {"clears": clears}), [])
 
     def test_agents_do_not_share_a_session(self):
-        keys = {event.session_key({"agent": agent, "session": ""}) for agent in ("claude", "codex")}
-        self.assertEqual(keys, {"claude:", "codex:"})
-        self.assertEqual(len(event.session_key({"agent": "claude", "session": "s" * 999})), 256)
+        keys = {event.session_key({"agent": agent, "session": "s"}) for agent in ("claude", "codex")}
+        self.assertEqual(keys, {"claude:s", "codex:s"})
+        key = event.session_key({"agent": "claude", "session": "s" * 999})
+        self.assertIsNotNone(key)
+        assert key is not None
+        self.assertEqual(len(key), 256)
+
+    def test_missing_or_empty_agent_or_session_ignored(self):
+        bad_events = (
+            {},
+            {"agent": "claude"},
+            {"session": "s"},
+            {"agent": None, "session": None},
+            {"agent": "", "session": "s"},
+            {"agent": "claude", "session": ""},
+            {"agent": "   ", "session": "s"},
+            {"agent": "claude", "session": "   "},
+            {"agent": 1, "session": "s"},
+            {"agent": "claude", "session": ["s"]},
+        )
+        for bad in bad_events:
+            with self.subTest(bad=bad):
+                self.assertIsNone(event.session_key(bad))
+                self.assertEqual(self.run_event(bad | {"event": "done"}), [])
+                self.assertEqual(self.run_event(bad | {"event": "answered", "clears": ["done"]}), [])
 
     def test_flags_pass_through(self):
         [(_path, payload, port)] = self.run_event(BASE | {"event": "done"}, "--port", "2", "--volume", "0.1")
