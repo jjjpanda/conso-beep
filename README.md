@@ -1,16 +1,6 @@
 # conso-beep
 
-Soft chimes that tell you what your coding agents need.
-They fit the sound of your room.
-
-| You hear | It means |
-| --- | --- |
-| `permission` | An agent needs a yes |
-| `question` | An agent has a question |
-| `done` | A turn is finished |
-| `fail` | A turn stopped on an error |
-| `tool-fail` | One step failed |
-| `auth` | You are signed in |
+Soft chimes that tell you when a coding agent needs you, finishes or fails.
 
 - **In tune:** with the mic on, it matches the key and volume of your music.
 - **In place:** the sound comes from the side of the screen where the agent is. It is muffled if the agent is on another desktop.
@@ -38,7 +28,7 @@ run = ["/path/to/python", "-S", "/path/to/conso-beep/conso_beep/__main__.py", "e
 ```
 
 These chimes listen to the mic. To keep it off, add `"--root", "C5"` to the end of `run`.
-Other flags, such as `--volume` and `--cooldown`, go there too.
+Other flags go there too.
 
 ## Privacy
 
@@ -48,16 +38,10 @@ Other flags, such as `--volume` and `--cooldown`, go there too.
 
 ## Make your own
 
-Write notes as `semitones,vol,beats`, at 96 BPM:
+Write notes as `semitones,vol,beats`:
 
 ```bash
 conso-beep --root C5 -- 0,0.4,1/12 4,0.5,1/12 7,0.55,1/8
 ```
 
-- `--auto-key` and `--mic` follow the music's tempo, from 72 to 128 BPM. Over speech, `--mic` uses the default root.
-- `--pan` moves a sound left or right. Without it, your own sounds play in the center.
-- `--wait-idle` waits up to 5 seconds for a pause in typing.
-- `--session ID` lets a new beep, or `--clear`, cancel the one still waiting.
-
-A small daemon on port `47392` plays the sounds and serves a dashboard.
-Run `conso-beep --help` for every flag, or see [examples/usage.sh](examples/usage.sh).
+Run `conso-beep --help` for the rest, or see [examples/usage.sh](examples/usage.sh).
