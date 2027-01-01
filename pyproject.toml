@@ -10,7 +10,7 @@ license = "MIT"
 dependencies = ["numpy", "sounddevice"]
 
 [project.optional-dependencies]
-dev = ["ruff", "pyright"]
+dev = ["ruff", "pyright", "numpy<2.6"]
 
 [project.scripts]
 conso-beep = "conso_beep.beep:main"
