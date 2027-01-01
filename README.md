@@ -22,7 +22,7 @@ You need Python 3.10+.
 
 ```bash
 pip install -e .
-conso-beep --melody done
+conso-beep --melody done --cooldown 0
 ```
 
 X11 also needs `libXss.so.1` and `libXinerama.so.1`.
